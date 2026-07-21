@@ -23,6 +23,8 @@ export interface PackEntity {
   consolidationMethod: 'full' | 'proportional' | 'equity' | string;
   ownershipPercentage: number; // 0..1
   sector: string;
+  vatNumber?: string;        // EU VAT ID; absent = not registered (Phase 0)
+  defaultIncoterm?: string;  // Incoterms® 2020 default for outbound sales (Phase 0)
 }
 
 export interface PackTbRecord {
@@ -41,6 +43,7 @@ export interface PackICTransaction {
   type: 'sale' | 'purchase' | 'service' | 'loan' | 'dividend';
   amount: number;          // EUR
   ref: string;
+  incoterm?: string;       // Incoterms® 2020 delivery term (goods flows only, Phase 0)
 }
 
 export interface PackExchangeRate {

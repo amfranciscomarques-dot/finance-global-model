@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
 
 const exchangeRateCreateSchema = z.object({
@@ -70,6 +71,18 @@ export async function POST(request: NextRequest) {
         rateType: validated.rateType,
         rate: validated.rate,
         source: validated.source,
+      },
+    });
+
+    await auditFromRequest(db, request, {
+      actionType: 'fx',
+      description: `FX rate updated: ${rate.currency} ${rate.rateType} = ${rate.rate} (${rate.source})`,
+      details: {
+        currency: rate.currency,
+        rateType: rate.rateType,
+        rate: rate.rate,
+        source: rate.source,
+        rateDate: rate.rateDate.toISOString().split('T')[0],
       },
     });
 

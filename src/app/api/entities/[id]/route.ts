@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
 
 const entityUpdateSchema = z.object({
@@ -69,6 +70,13 @@ export async function PUT(
       data: updateData,
     });
 
+    await auditFromRequest(db, request, {
+      actionType: 'entity',
+      entityCodes: [entity.code],
+      description: `Entity ${entity.code} (${entity.legalName}) updated`,
+      details: { code: entity.code, changedFields: Object.keys(updateData), changes: updateData },
+    });
+
     return NextResponse.json({ entity });
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -83,7 +91,7 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -98,6 +106,13 @@ export async function DELETE(
     const entity = await db.entity.update({
       where: { id },
       data: { isActive: false },
+    });
+
+    await auditFromRequest(db, request, {
+      actionType: 'entity',
+      entityCodes: [entity.code],
+      description: `Entity ${entity.code} (${entity.legalName}) deactivated`,
+      details: { code: entity.code, softDelete: true },
     });
 
     return NextResponse.json({ entity, message: 'Entity deactivated successfully' });

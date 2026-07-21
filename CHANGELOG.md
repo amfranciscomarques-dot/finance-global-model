@@ -13,6 +13,46 @@ because they grew over time.
 
 ---
 
+## 2026-07-20 — Phase 0: Foundations (international program)
+
+First phase of the international extensions program ([`UNIFIED-PLAN.md`](UNIFIED-PLAN.md)
+§5.1): the shared infrastructure the VAT, IFRS 15, GDPR/SoD and customs
+modules build on. Additive only — golden values and seeded data unchanged.
+
+- **Schema (migration `20260720230000_phase0_audit_ruleset_fields`, additive):**
+  `Entity + vatNumber?, defaultIncoterm?`; `IntercompanyTransaction + incoterm?`;
+  `Product + hsCode?, countryOfOrigin?`; new `AuditEvent` (append-only: actor,
+  actionType, entityCodes, details — insert-only, no `updatedAt`); new
+  `RuleSet` (domain, version, rows JSON, isActive — the generic versioned
+  policy store, "policy as data, not code"). Three pre-existing migrations
+  applied via `db push` were baselined (`migrate resolve --applied`), clearing
+  the drift that blocked `migrate dev`; no data was reset.
+- **`src/lib/audit/log.ts`** — `appendAuditEvent` + `getSessionActor` (binds
+  the HMAC session cookie, accepts plain `Request` so route tests keep working)
+  + `auditFromRequest`. Missing/invalid session logs as `'system'` rather than
+  dropping the event.
+- **`src/lib/rules.ts`** — `loadRuleSet(db, domain, fallback)`: latest active
+  version wins (lexicographic versions); missing or corrupt rows fall back to
+  the caller's in-code defaults. `saveRuleSet` appends a new version.
+- **`/api/audit` refactored** — reads real `AuditEvent` rows first; per action
+  type, real events win over the legacy synthesized view (no double-counting
+  during the transition).
+- **Actor wired into mutation routes:** consolidation POST, entities
+  POST/PUT/DELETE, exchange-rates POST, import POST, packs POST (action types
+  `consolidation`, `entity`, `fx`, `import`, `pack`).
+- **Template pack:** `vatNumber` on MERID/MSUB/MUSA — MESP (ES) deliberately
+  left **without** one so the Phase 1 `vat-reverse-charge` check has a real
+  failing case; `defaultIncoterm: 'FCA'` on MERID; 6-digit `hsCode` + PT origin
+  on all 7 catalog products (stoneware 6912.00, cutlery 8215.20, glassware
+  7013.49). `PackEntity`/`PackICTransaction`/`OperationalProduct` types and the
+  generic seeder extended to match; `loadOperationalModel` round-trips the new
+  product fields.
+
+Verified: `npm test` = 288 passed (277 golden + 11 new in `audit/log.test.ts`
+and `rules.test.ts`) · `npx eslint .` = 0 errors · `npm run build` clean.
+
+---
+
 ## 2026-06-22 — Final portfolio checkup
 
 Full verification gate re-run green and documentation brought current.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
 
 const entityCreateSchema = z.object({
@@ -84,6 +85,19 @@ export async function POST(request: NextRequest) {
         ownershipPercentage: validated.ownershipPercentage / 100,
         sector: validated.sector || null,
         isActive: true,
+      },
+    });
+
+    await auditFromRequest(db, request, {
+      actionType: 'entity',
+      entityCodes: [entity.code],
+      description: `Entity ${entity.code} (${entity.legalName}) created`,
+      details: {
+        code: entity.code,
+        legalName: entity.legalName,
+        countryCode: entity.countryCode,
+        consolidationMethod: entity.consolidationMethod,
+        ownershipPercentage: entity.ownershipPercentage,
       },
     });
 

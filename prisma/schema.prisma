@@ -23,6 +23,9 @@ model Entity {
   consolidationMethod   String    @default("full")           // full, proportional, equity
   ownershipPercentage   Float     @default(1.0)              // 0.0 to 1.0
   sector                String?                              // Technology, Manufacturing, etc.
+  // Phase 0 (international program) — additive, nullable:
+  vatNumber             String?                              // EU VAT ID (e.g. PT501234567); null = not registered / not validated
+  defaultIncoterm       String?                              // Incoterms® 2020 default for outbound sales (EXW, FCA, CIF, DDP, ...)
   isActive              Boolean   @default(true)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -143,6 +146,9 @@ model IntercompanyTransaction {
   // absent the engine falls back to the group's default TransferPricingPolicy.
   markup                Float?                               // cost-plus markup on the transfer price (e.g. 0.30)
   closingInventoryFraction Float?                            // fraction of the goods still in the buyer's closing inventory (0..1)
+  // Phase 0 (international program) — additive, nullable: delivery term for
+  // goods flows; never touches the elimination math.
+  incoterm              String?                              // Incoterms® 2020 (EXW, FCA, CIF, DDP, ...)
   createdAt             DateTime  @default(now())
 }
 
@@ -301,6 +307,9 @@ model Product {
   laborCostPerUnit      Float     @default(0)                // MOD — direct labor / unit (manufactured)
   overheadPerUnit       Float     @default(0)                // GGF — manufacturing overhead / unit (manufactured)
   purchaseCostPerUnit   Float     @default(0)                // PCU — purchase cost / unit (merchandise)
+  // Phase 0 (international program) — additive, nullable: customs attributes.
+  hsCode                String?                              // Harmonized System code, 6 digits (e.g. "6912.00")
+  countryOfOrigin       String?                              // ISO-3166 alpha-2 (non-preferential origin)
   sortOrder             Int       @default(0)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -450,4 +459,51 @@ model User {
   isActive              Boolean   @default(true)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
+}
+
+// ==========================================
+// AUDIT EVENTS (Phase 0 — international program)
+//
+// Append-only event log: rows are INSERTed, never updated or deleted (no
+// updatedAt on purpose). Written by mutation routes via appendAuditEvent()
+// (src/lib/audit/log.ts) with the session user as actor; the /api/audit route
+// reads these first and falls back to its synthesized view when a category
+// has no real events yet.
+// ==========================================
+
+model AuditEvent {
+  id                    String    @id @default(cuid())
+  actor                 String    @default("system")         // session user email, or 'system'
+  actionType            String                               // consolidation, entity, import, fx, pack, ...
+  entityCodes           String    @default("[]")             // JSON array of entity codes
+  description           String
+  details               String    @default("{}")             // JSON object with action-specific payload
+  createdAt             DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([actionType])
+}
+
+// ==========================================
+// RULE SETS (Phase 0 — international program)
+//
+// Generic versioned policy store: rates, retention periods, HS defaults and
+// SoD conflicts live as DATA here ("policy as data, not code"), interpreted by
+// dumb engines via loadRuleSet() (src/lib/rules.ts). `rows` is a JSON array of
+// domain-specific rule objects; each rule carries its own legalBasis and
+// confidence ('verified' | 'assumption' | 'to-verify'). Versioning is by
+// (domain, version); the active row with the latest version wins.
+// ==========================================
+
+model RuleSet {
+  id                    String    @id @default(cuid())
+  domain                String                               // vat, retention, sod, customs, ...
+  version               String                               // e.g. "2026-07-20.v1" — lexicographically sortable
+  rows                  String                               // JSON array of rule objects
+  isActive              Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([domain, version])
+  @@index([domain, isActive])
 }

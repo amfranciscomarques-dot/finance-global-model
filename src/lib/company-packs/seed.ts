@@ -135,6 +135,7 @@ export async function seedCompanyPack(
         amountEUR: ic.amount,
         transactionType: ic.type,
         matchingReference: ic.ref,
+        incoterm: ic.incoterm ?? null,
         period: periodDate,
         isEliminated: false,
       },
@@ -224,6 +225,8 @@ export async function seedCompanyPack(
           laborCostPerUnit: p.laborCostPerUnit,
           overheadPerUnit: p.overheadPerUnit,
           purchaseCostPerUnit: p.purchaseCostPerUnit,
+          hsCode: p.hsCode ?? null,
+          countryOfOrigin: p.countryOfOrigin ?? null,
           sortOrder: i,
         },
       });

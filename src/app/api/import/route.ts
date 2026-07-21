@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { z } from 'zod';
 import { convertToEUR, getExchangeRate } from '@/lib/finance';
+import { auditFromRequest } from '@/lib/audit/log';
 
 const importRecordSchema = z.object({
   entityCode: z.string().min(1),
@@ -136,6 +137,19 @@ export async function POST(request: NextRequest) {
       importedAt: batch.createdAt.toISOString(),
       errors,
     };
+
+    await auditFromRequest(db, request, {
+      actionType: 'import',
+      entityCodes,
+      description: `Data import via manual: ${validated.records.length} records, ${imported} imported — ${status}`,
+      details: {
+        recordCount: validated.records.length,
+        imported,
+        errorCount: errors.length,
+        status,
+        batchId: batch.id,
+      },
+    });
 
     return NextResponse.json({
       imported,

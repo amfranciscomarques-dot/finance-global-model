@@ -2,6 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { parseEntityCodes } from '@/lib/entity-codes';
 
+interface AuditEntry {
+  id: string;
+  timestamp: string;
+  actionType: string;
+  description: string;
+  user: string;
+  affectedEntities: string[];
+  details: Record<string, unknown>;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -9,18 +19,32 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get('dateFrom') || '';
     const dateTo = searchParams.get('dateTo') || '';
 
-    const entries: Array<{
-      id: string;
-      timestamp: string;
-      actionType: 'consolidation' | 'entity' | 'import' | 'fx';
-      description: string;
-      user: string;
-      affectedEntities: string[];
-      details: Record<string, unknown>;
-    }> = [];
+    const entries: AuditEntry[] = [];
+
+    // Real append-only audit events (Phase 0). Per action type, real events
+    // WIN over the synthesized view below: once a category has real rows, the
+    // reconstructed-from-tables view for that category is skipped, so nothing
+    // is double-counted during the migration to a fully logged trail.
+    const realEvents = await db.auditEvent.findMany({
+      where: actionType ? { actionType } : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    const coveredTypes = new Set(realEvents.map((e) => e.actionType));
+    for (const event of realEvents) {
+      entries.push({
+        id: event.id,
+        timestamp: event.createdAt.toISOString(),
+        actionType: event.actionType,
+        description: event.description,
+        user: event.actor,
+        affectedEntities: parseEntityCodes(event.entityCodes),
+        details: JSON.parse(event.details) as Record<string, unknown>,
+      });
+    }
 
     // Fetch consolidation runs
-    if (!actionType || actionType === 'consolidation') {
+    if ((!actionType || actionType === 'consolidation') && !coveredTypes.has('consolidation')) {
       const runs = await db.consolidationRun.findMany({
         orderBy: { createdAt: 'desc' },
         take: 50,
@@ -51,7 +75,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch entity changes
-    if (!actionType || actionType === 'entity') {
+    if ((!actionType || actionType === 'entity') && !coveredTypes.has('entity')) {
       const entities = await db.entity.findMany({
         orderBy: { updatedAt: 'desc' },
         take: 20,
@@ -80,7 +104,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch FX rate changes
-    if (!actionType || actionType === 'fx') {
+    if ((!actionType || actionType === 'fx') && !coveredTypes.has('fx')) {
       const rates = await db.exchangeRate.findMany({
         orderBy: { createdAt: 'desc' },
         take: 30,
@@ -106,7 +130,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Fetch data import activity
-    if (!actionType || actionType === 'import') {
+    if ((!actionType || actionType === 'import') && !coveredTypes.has('import')) {
       // Group trial balances by sourceSystem + date
       const tbImports = await db.trialBalance.groupBy({
         by: ['sourceSystem'],

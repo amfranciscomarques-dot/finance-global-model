@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { getCompanyPack, listCompanyPacks, seedCompanyPack } from '@/lib/company-packs';
 import type { CompanyPack } from '@/lib/company-packs';
 import { EXCHANGE_RATES, SCENARIOS } from '@/lib/coa-data';
+import { auditFromRequest } from '@/lib/audit/log';
 
 // An empty group: reference data (group COA, FX, scenarios) but no companies.
 // Companies are then added via POST /api/entities → POST /api/import.
@@ -68,6 +69,11 @@ export async function POST(request: NextRequest) {
     if (newGroup) {
       const pack = buildEmptyPack(newGroup.name, newGroup.period);
       const result = await seedCompanyPack(db, pack, { reset: true });
+      await auditFromRequest(db, request, {
+        actionType: 'pack',
+        description: `Empty group '${pack.name}' created for period ${result.period}`,
+        details: { packId: pack.id, reset: true, period: result.period },
+      });
       return NextResponse.json(
         { message: `Empty group '${pack.name}' created for period ${result.period}. Add companies to begin.`, ...result },
         { status: 201 },
@@ -91,6 +97,12 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await seedCompanyPack(db, pack, { reset });
+    await auditFromRequest(db, request, {
+      actionType: 'pack',
+      entityCodes: pack.entities.map((e) => e.code),
+      description: `Company pack '${pack.name}' loaded for period ${result.period}${reset ? ' (reset)' : ''}`,
+      details: { packId: pack.id, reset, period: result.period, stats: result.stats },
+    });
     return NextResponse.json(
       { message: `Company pack '${pack.name}' loaded for period ${result.period}.`, ...result },
       { status: 201 },

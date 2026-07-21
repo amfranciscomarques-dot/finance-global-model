@@ -41,6 +41,8 @@ export async function loadOperationalModel(
       laborCostPerUnit: p.laborCostPerUnit,
       overheadPerUnit: p.overheadPerUnit,
       purchaseCostPerUnit: p.purchaseCostPerUnit,
+      hsCode: p.hsCode ?? undefined,
+      countryOfOrigin: p.countryOfOrigin ?? undefined,
       bom: p.bom.map((b) => ({
         materialCode: b.rawMaterial.code,
         quantityPerUnit: b.quantityPerUnit,

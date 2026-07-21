@@ -39,6 +39,8 @@ export interface OperationalProduct {
   laborCostPerUnit: number;  // MOD (manufactured)
   overheadPerUnit: number;   // GGF (manufactured)
   purchaseCostPerUnit: number; // PCU (merchandise)
+  hsCode?: string;           // Harmonized System code, 6 digits (Phase 0)
+  countryOfOrigin?: string;  // ISO-3166 alpha-2 non-preferential origin (Phase 0)
   bom: BomLine[];            // empty for merchandise
   salesMix: SalesMixLine[];
 }

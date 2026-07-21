@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { runConsolidation } from '@/lib/consolidation-engine';
 import { FxRateUnavailableError } from '@/lib/finance';
+import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
 
 const consolidationRunSchema = z.object({
@@ -41,6 +42,19 @@ export async function POST(request: NextRequest) {
       period: validated.period,
       entityCodes: validated.entityCodes,
       scenarioType: validated.scenarioType,
+    });
+
+    await auditFromRequest(db, request, {
+      actionType: 'consolidation',
+      entityCodes: validated.entityCodes,
+      description: `Consolidation run for ${validated.period} (${validated.scenarioType} scenario) — ${result.status}`,
+      details: {
+        period: validated.period,
+        scenarioType: validated.scenarioType,
+        status: result.status,
+        eliminationsApplied: result.eliminationsCount,
+        runId: result.runId,
+      },
     });
 
     return NextResponse.json({ result }, { status: 201 });

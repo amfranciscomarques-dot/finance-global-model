@@ -27,11 +27,16 @@ import type { CompanyPack, PackTbRecord } from './types';
 
 export const TEMPLATE_PERIOD = '2024-12';
 
+// Phase 0 (international program): vatNumber on every entity EXCEPT MESP —
+// the one EU entity deliberately left without a VAT ID so the Phase 1
+// vat-reverse-charge compliance check has a real failing case to report
+// (an always-green dashboard would look fake). MERID also carries the group
+// default Incoterm for its extra-EU exports (USA/ROW sales in the catalog).
 const ENTITIES: CompanyPack['entities'] = [
-  { code: 'MERID', legalName: 'Meridian Components, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Manufacturing' },
-  { code: 'MSUB', legalName: 'Meridian Subcontracting, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Manufacturing / Subcontracting' },
+  { code: 'MERID', legalName: 'Meridian Components, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Manufacturing', vatNumber: 'PT501234567', defaultIncoterm: 'FCA' },
+  { code: 'MSUB', legalName: 'Meridian Subcontracting, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Manufacturing / Subcontracting', vatNumber: 'PT509876541' },
   { code: 'MESP', legalName: 'Meridian España, S.L.', countryCode: 'ES', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Retail' },
-  { code: 'MUSA', legalName: 'Meridian USA, Inc.', countryCode: 'US', localCurrency: 'USD', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Retail' },
+  { code: 'MUSA', legalName: 'Meridian USA, Inc.', countryCode: 'US', localCurrency: 'USD', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Retail', vatNumber: 'US 12-3456789' }, // US federal tax ID (EIN) — the US has no VAT; stored here for the registry demo
 ];
 
 // ------------------------------------------------------------
@@ -195,10 +200,14 @@ function expandMix(
 }
 
 const MERID_PRODUCTS: OperationalProduct[] = [
+  // Phase 0: every product carries its 6-digit HS code + PT origin (customs
+  // attributes for the Phase 4 export-declaration module). Stoneware tableware
+  // families → 6912.00; resale cutlery → 8215.20; resale glassware → 7013.49.
   {
     code: 'PRATOS', name: 'Pratos', productType: 'manufactured',
     salesPricePerUnit: 7.00, annualVolume: 2_000_000,
     laborCostPerUnit: 0.80, overheadPerUnit: 0.90, purchaseCostPerUnit: 0,
+    hsCode: '6912.00', countryOfOrigin: 'PT',
     bom: [
       { materialCode: 'PASTA_GRES', quantityPerUnit: 1.00 },
       { materialCode: 'VIDRADOS', quantityPerUnit: 0.20 },
@@ -211,6 +220,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'TIGELAS', name: 'Tigelas', productType: 'manufactured',
     salesPricePerUnit: 5.00, annualVolume: 1_600_000,
     laborCostPerUnit: 0.55, overheadPerUnit: 0.65, purchaseCostPerUnit: 0,
+    hsCode: '6912.00', countryOfOrigin: 'PT',
     bom: [
       { materialCode: 'PASTA_GRES', quantityPerUnit: 0.80 },
       { materialCode: 'VIDRADOS', quantityPerUnit: 0.10 },
@@ -223,6 +233,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'CANECAS', name: 'Canecas', productType: 'manufactured',
     salesPricePerUnit: 4.50, annualVolume: 1_000_000,
     laborCostPerUnit: 0.50, overheadPerUnit: 0.65, purchaseCostPerUnit: 0,
+    hsCode: '6912.00', countryOfOrigin: 'PT',
     bom: [
       { materialCode: 'PASTA_GRES', quantityPerUnit: 0.70 },
       { materialCode: 'VIDRADOS', quantityPerUnit: 0.10 },
@@ -235,6 +246,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'PECAS_SERVIR', name: 'Peças de Servir', productType: 'manufactured',
     salesPricePerUnit: 7.00, annualVolume: 700_000,
     laborCostPerUnit: 0.60, overheadPerUnit: 0.70, purchaseCostPerUnit: 0,
+    hsCode: '6912.00', countryOfOrigin: 'PT',
     bom: [
       { materialCode: 'PASTA_GRES', quantityPerUnit: 0.60 },
       { materialCode: 'VIDRADOS', quantityPerUnit: 0.10 },
@@ -247,6 +259,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'FORNO_COZINHA', name: 'Forno & Cozinha', productType: 'manufactured',
     salesPricePerUnit: 5.50, annualVolume: 600_000,
     laborCostPerUnit: 0.35, overheadPerUnit: 0.40, purchaseCostPerUnit: 0,
+    hsCode: '6912.00', countryOfOrigin: 'PT',
     bom: [
       { materialCode: 'PASTA_GRES', quantityPerUnit: 0.40 },
       { materialCode: 'VIDRADOS', quantityPerUnit: 0.05 },
@@ -259,6 +272,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'CUTELARIA', name: 'Cutelaria (revenda)', productType: 'merchandise',
     salesPricePerUnit: 15.00, annualVolume: 220_000,
     laborCostPerUnit: 0, overheadPerUnit: 0, purchaseCostPerUnit: 9.00,
+    hsCode: '8215.20', countryOfOrigin: 'PT',
     bom: [],
     salesMix: expandMix({ PT: 0.40, UE: 0.30, USA: 0.20, ROW: 0.10 }),
   },
@@ -266,6 +280,7 @@ const MERID_PRODUCTS: OperationalProduct[] = [
     code: 'VIDROS_CRISTAIS', name: 'Vidros & Cristais (revenda)', productType: 'merchandise',
     salesPricePerUnit: 5.00, annualVolume: 400_000,
     laborCostPerUnit: 0, overheadPerUnit: 0, purchaseCostPerUnit: 3.00,
+    hsCode: '7013.49', countryOfOrigin: 'PT',
     bom: [],
     salesMix: expandMix({ PT: 0.35, UE: 0.35, USA: 0.20, ROW: 0.10 }),
   },
