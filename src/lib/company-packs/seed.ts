@@ -82,7 +82,16 @@ export async function seedCompanyPack(
     stats.scenarios++;
   }
 
-  // 4. Entities
+  // 4. Persist group transfer-pricing policy if the pack supplies one (Phase 2)
+  if (pack.transferPricingPolicy) {
+    await db.setting.upsert({
+      where: { key: 'transferPricingPolicy' },
+      update: { value: JSON.stringify(pack.transferPricingPolicy) },
+      create: { key: 'transferPricingPolicy', value: JSON.stringify(pack.transferPricingPolicy) },
+    });
+  }
+
+  // 5. Entities
   const entityMap: Record<string, string> = {};
   for (const e of pack.entities) {
     const created = await db.entity.create({ data: e });

@@ -1,6 +1,7 @@
 import { EXCHANGE_RATES, SCENARIOS } from '@/lib/coa-data';
 import { toTbLines } from '@/lib/operations/rollup';
 import type { OperationalModel, OperationalProduct, SalesMixLine } from '@/lib/operations/types';
+import type { TransferPricingPolicy } from '@/lib/finance/transfer-pricing';
 import type { CompanyPack, PackTbRecord } from './types';
 
 // ============================================================
@@ -37,7 +38,16 @@ const ENTITIES: CompanyPack['entities'] = [
   { code: 'MSUB', legalName: 'Meridian Subcontracting, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Manufacturing / Subcontracting', vatNumber: 'PT509876541' },
   { code: 'MESP', legalName: 'Meridian España, S.L.', countryCode: 'ES', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Retail' },
   { code: 'MUSA', legalName: 'Meridian USA, Inc.', countryCode: 'US', localCurrency: 'USD', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Retail', vatNumber: 'US 12-3456789' }, // US federal tax ID (EIN) — the US has no VAT; stored here for the registry demo
+  { code: 'MMULT', legalName: 'Meridian Multi-Currency Demo, S.A.', countryCode: 'PT', localCurrency: 'EUR', consolidationMethod: 'full', ownershipPercentage: 1.0, sector: 'Holding / Demo' },
 ];
+
+// Phase 2 (IFRS 15 + TP documentation): group cost-plus policy. The override is
+// deliberately set at the same 30 % as the default so existing consolidation
+// golden values are unchanged; it is tagged to-verify in the TP documentation.
+const TRANSFER_PRICING_POLICY: TransferPricingPolicy = {
+  defaultMarkup: 0.30,
+  overrides: { 'MSUB>MERID': 0.30 },
+};
 
 // ------------------------------------------------------------
 // MERID — Meridian Components, S.A. (parent), 2024, full EUR.
@@ -322,6 +332,18 @@ function buildTrialBalance(): PackTbRecord[] {
     records.push({ entityCode: 'MUSA', groupCOACode: code, amountLocal: round2(amount), currency: 'USD' });
   }
 
+  // MMULT — Multi-currency cash demo entity (PT/EUR functional). Holds cash in
+  // EUR, USD and GBP; the engine translates each row at its own currency's
+  // closing rate and sums them into `cash`. Numbers are chosen so USD 108,200 /
+  // 1.082 = 100,000 EUR and GBP 85,710 / 0.8571 = 100,000 EUR, giving a clean
+  // total cash of 300,000 EUR.
+  records.push(
+    { entityCode: 'MMULT', groupCOACode: 'AST-001', amountLocal: 100_000, currency: 'EUR' },
+    { entityCode: 'MMULT', groupCOACode: 'AST-001', amountLocal: 108_200, currency: 'USD' },
+    { entityCode: 'MMULT', groupCOACode: 'AST-001', amountLocal: 85_710, currency: 'GBP' },
+    { entityCode: 'MMULT', groupCOACode: 'EQY-001', amountLocal: 300_000, currency: 'EUR' },
+  );
+
   // MESP (Spain) is created empty — no 2024 history.
   return records;
 }
@@ -393,6 +415,7 @@ export const templatePack: CompanyPack = {
   icTransactions: IC_TRANSACTIONS,
   projects: [HUB_PROJECT],
   operations: [MERID_OPERATIONS],
+  transferPricingPolicy: TRANSFER_PRICING_POLICY,
 };
 
 function round2(n: number): number {

@@ -11,10 +11,16 @@ const consolidationRunSchema = z.object({
   scenarioType: z.enum(['base', 'optimistic', 'pessimistic']).default('base'),
 });
 
+const DEFAULT_RUN_LIMIT = 20;
+const MAX_RUN_LIMIT = 100;
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '20');
+    const requestedLimit = parseInt(searchParams.get('limit') || String(DEFAULT_RUN_LIMIT), 10);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(Math.max(requestedLimit, 1), MAX_RUN_LIMIT)
+      : DEFAULT_RUN_LIMIT;
     const scenarioType = searchParams.get('scenarioType') || '';
 
     const where: Record<string, unknown> = {};

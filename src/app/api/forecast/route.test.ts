@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
+import { computeConsolidation } from '@/lib/consolidation-engine';
 import { getCompanyPack, seedCompanyPack } from '@/lib/company-packs';
 import { GET, POST } from './route';
 
 // ============================================================
 // /api/forecast — driver-based projection (MEDIUM.2 + MEDIUM.10).
 //
-// The route now anchors on the real year-end actuals and chains the pure
-// projection kernel (finance/project.ts) forward, returning full balanced
-// IS/BS/CF per year alongside the monthly cash-flow chart. These tests pin that
-// the projection is real (balances, compounds, responds to assumptions) rather
-// than a fabricated run-rate.
+// The route anchors on the IC-eliminated, FX-translated group statements from
+// the consolidation engine (TD-02) and chains the pure projection kernel
+// (finance/project.ts) forward, returning full balanced IS/BS/CF per year
+// alongside the monthly cash-flow chart.
 // ============================================================
 
 beforeAll(async () => {
@@ -66,6 +66,31 @@ describe('GET /api/forecast', () => {
     expect(optimistic.totalNetChange).toBeGreaterThan(base.totalNetChange);
     expect(base.totalNetChange).toBeGreaterThan(pessimistic.totalNetChange);
   });
+
+  it('rejects a malformed period with 400 instead of falling back silently', async () => {
+    const res = await GET(getReq('/forecast?period=not-a-date'));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/Invalid period/);
+  });
+
+  it('anchors on IC-eliminated consolidated statements, not a raw entity sum (TD-02)', async () => {
+    const consolidated = await computeConsolidation({
+      period: '2024-12',
+      entityCodes: ['MERID', 'MSUB', 'MESP', 'MUSA'],
+      scenarioType: 'base',
+    });
+
+    const res = await GET(getReq('/forecast?period=2024-12'));
+    const body = await res.json();
+
+    // Projected year+1 revenue grows off the consolidated (IC-eliminated) opening.
+    const y1 = body.projection.years[0];
+    expect(y1.incomeStatement.revenue).toBeCloseTo(
+      consolidated.incomeStatement.revenue * 1.05,
+      0,
+    );
+  });
 });
 
 describe('POST /api/forecast', () => {
@@ -79,5 +104,20 @@ describe('POST /api/forecast', () => {
       .toBeGreaterThan(low.data.projection.years[0].incomeStatement.revenue);
     // Still balanced under the flexed assumption.
     expect(Math.abs(high.data.projection.years[0].balanceSheet.balanceCheck)).toBeLessThan(1);
+  });
+
+  it('rejects an invalid period with 400', async () => {
+    const res = await post({ period: '2024-13', revenueGrowthRate: 5 });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/Invalid period/);
+  });
+
+  it('rejects non-numeric assumption fields with 400 instead of silently ignoring them', async () => {
+    const res = await post({ period: '2024-12', revenueGrowthRate: 'not-a-number' });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('Validation failed');
+    expect(body.details).toContain('revenueGrowthRate must be a finite number');
   });
 });

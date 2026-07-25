@@ -12,3 +12,5 @@ export * from './translation';
 export * from './fx';
 export * from './kpis';
 export * from './metrics';
+export * from './revenue-recognition';
+export * from './tp-documentation';

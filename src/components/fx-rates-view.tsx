@@ -18,7 +18,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { LineChart, Line, ResponsiveContainer, YAxis } from 'recharts';
-import { getExchangeRates, createExchangeRate } from '@/lib/api';
+import { getExchangeRates, createExchangeRate, fetchExchangeRates } from '@/lib/api';
 import { ExchangeRateInfo } from '@/lib/types';
 import { demoFxRates } from '@/lib/demo-data';
 import { DataLoadError } from '@/components/data-load-error';
@@ -75,6 +75,7 @@ export function FxRatesView() {
   const [rates, setRates] = useState<ExchangeRateInfo[]>(demoFxRates);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [fetching, setFetching] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [alertDialogOpen, setAlertDialogOpen] = useState(false);
@@ -98,6 +99,29 @@ export function FxRatesView() {
       setLoading(false);
     }
   }, [activeTab]);
+
+  const handleFetchRates = async () => {
+    setFetching(true);
+    try {
+      const today = new Date();
+      const to = today.toISOString().slice(0, 10);
+      const from = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+      const result = await fetchExchangeRates(from, to, ['USD', 'GBP', 'CHF']);
+      toast({
+        title: 'FX rates imported',
+        description: `Imported ${result.importedDaily} daily rates and ${result.importedAverages} monthly averages from Frankfurter.`,
+      });
+      await loadRates();
+    } catch (err) {
+      toast({
+        title: 'Import failed',
+        description: err instanceof Error ? err.message : 'Could not fetch FX rates',
+        variant: 'destructive',
+      });
+    } finally {
+      setFetching(false);
+    }
+  };
 
   useEffect(() => {
     loadRates();
@@ -206,6 +230,10 @@ export function FxRatesView() {
           </Dialog>
           <Button variant="outline" className="gap-1" onClick={() => setAlertDialogOpen(true)}>
             <Bell className="w-4 h-4" /> {t('rateAlert')}
+          </Button>
+          <Button variant="outline" onClick={handleFetchRates} disabled={fetching} className="transition-all active:scale-95">
+            {fetching ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-1" />}
+            Import ECB rates
           </Button>
           <Button variant="outline" onClick={loadRates} className="transition-all active:scale-95">
             <RefreshCw className="w-4 h-4 mr-1" /> {t('refresh')}

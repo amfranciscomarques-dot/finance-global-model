@@ -204,6 +204,17 @@ export async function createExchangeRate(data: Partial<ExchangeRateInfo>): Promi
   return unwrap<ExchangeRateInfo>(result, 'rate');
 }
 
+export async function fetchExchangeRates(from: string, to: string, currencies: string[]): Promise<{
+  from: string;
+  to: string;
+  currencies: string[];
+  importedDaily: number;
+  importedAverages: number;
+}> {
+  const params = new URLSearchParams({ from, to, currencies: currencies.join(',') });
+  return fetchAPI(`/fx/fetch?${params.toString()}`, { method: 'POST' });
+}
+
 // ============================================================
 // CHART OF ACCOUNTS
 // ============================================================

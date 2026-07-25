@@ -6,6 +6,149 @@ the resolved items from the action plan, and the completed tax-drift work.
 Forward-looking work (roadmap, open findings, design docs) lives in
 [`PLAN.md`](PLAN.md).
 
+---
+
+## 2026-07-21 — Phase 2: IFRS 15 revenue recognition + transfer-pricing documentation
+
+International extensions program Phase 2 from [`plan_EN.md`](plan_EN.md) §5.3.
+Additive only — no schema changes. 336 tests green (309 existing + 27 new).
+
+- **`src/lib/finance/revenue-recognition.ts`** — pure IFRS 15 five-step engine:
+  `PerformanceObligation`, `RevenueContract`, `RecognitionEvent` (immutable,
+  citable), `allocateTransactionPrice` (SSP-proportional, half-up `round2`),
+  `recognizeRevenue` (`over-time` straight-line / `point-in-time`),
+  `estimateVariableConsideration` (constraint + true-up), and
+  `recognizeContractRevenue` (combined allocation and recognition). Rounding
+  residuals are explicit: allocation residual cent goes to the largest SSP
+  obligation; monthly straight-line residual goes to the last month.
+- **`src/lib/finance/tp-documentation.ts`** — master-file / local-file JSON
+  builders (`buildMasterFile`, `buildLocalFile`, `policyToDocumentationInput`)
+  driven by the existing `TransferPricingPolicy` shape. Carries `legalBasis` and
+  `confidence` tags (`verified | assumption | to-verify`) for every assertion.
+- **`src/lib/finance/index.ts`** — exports the two new modules.
+- **`src/lib/company-packs/types.ts`** — adds optional `transferPricingPolicy`
+  to `CompanyPack`.
+- **`src/lib/company-packs/template.ts`** — Meridian Group policy: 30 %
+  cost-plus default + explicit `MSUB>MERID` 30 % override, tagged `to-verify`
+  in the documentation.
+- **`src/lib/company-packs/seed.ts`** — persists a supplied pack policy to the
+  `Setting` table as `transferPricingPolicy`.
+- **`src/lib/finance/revenue-recognition.test.ts`** — 13 exact-value tests:
+  12-month straight-line closure, FOB point-in-time, rebate constraint/true-up,
+  SSP residual allocation, combined multi-obligation walk-through.
+- **`src/lib/finance/tp-documentation.test.ts`** — 7 tests covering master file,
+  local-file entity filtering, fallback relationships, and policy conversion.
+- **`docs/study-notes/ifrs15-tp.md`** — design notes and caveats.
+
+## 2026-07-21 — TD-04: FX polish (Frankfurter feed + multi-currency cash ledger)
+
+Maintenance backlog item TD-04 from [`TECH_DEBT.md`](TECH_DEBT.md): free FX data
+import and multi-currency cash accounts in the consolidation engine. Additive
+only — no schema changes, and the 309 golden-value tests are unchanged.
+
+- **`src/lib/fx-provider/frankfurter.ts`** — free, no-API-key client for the
+  [Frankfurter](https://www.frankfurter.app) ECB-sourced rates API. Supports
+  single-date and time-series fetches; returns rates in the app's convention
+  (`1 EUR = X currency`) plus the effective date Frankfurter reports.
+- **`src/app/api/fx/fetch/route.ts`** — `POST /api/fx/fetch` imports a date range
+  for one or more currencies, persists daily rates as `closing`, and computes a
+  simple monthly average stored as `average`. Input validated with zod; writes an
+  `AuditEvent` on success.
+- **`src/lib/consolidation-engine.ts`** — EUR-functional entities now translate
+  each trial-balance row at its own `currency` closing rate (with a per-entity
+  cache), enabling multiple cash accounts in different currencies. Foreign
+  entities keep the existing whole-sheet IAS 21 translation path.
+- **`src/lib/company-packs/template.ts`** — added `MMULT`, a tiny PT/EUR demo
+  entity holding cash in EUR, USD and GBP. It is not included in existing
+  consolidation inputs, so all pinned golden values remain identical.
+- **`src/components/fx-rates-view.tsx`** — added an "Import ECB rates" button that
+  fetches the current month from Frankfurter and refreshes the rate table.
+- **Tests** — `src/lib/fx-provider/frankfurter.test.ts` and
+  `src/lib/consolidation-engine.multi-currency.test.ts` cover the provider and
+  the new multi-currency consolidation path.
+
+## 2026-07-21 — Phase 1: International VAT engine (international program)
+
+Phase 1 of the international extensions program ([`plan_EN.md`](plan_EN.md)
+§5.2): cross-border VAT determination for the group's transaction flows.
+Additive only — golden values, seeded data and the CIT module are unchanged.
+
+- **`src/lib/tax/vat/{types,rules,engine}.ts`** — pure engine over the RuleSet
+  `'vat'` domain (in-code fallback rows; nothing seeded yet):
+  - `resolveVatRegime` / `determineVat` — domestic (local standard rate),
+    intra-EU reverse charge (goods art. 138 + RITI; services art. 44/196),
+    intra-EU taxed-at-origin (buyer without a valid VAT ID), export 0 %
+    (art. 146), import (outside the seller's scope), and `unmodelled` for
+    unknown pairs — never guessed. Amounts through `round2`; every
+    determination carries `legalBasis` + `confidence`.
+  - `validateVatFormat` + `createFormatOnlyViesClient` — format-level VAT-ID
+    checks (PT/ES/DE/FR patterns); real VIES stays out of scope behind the
+    `ViesClient` interface, so a revoked ID can flip a regime mid-stream
+    (adversarial scenario 7).
+  - Rates: PT 23 % and DE 19 % `verified`; ES 21 % / FR 20 % `to-verify`
+    (EC TEDB) — flagged in the rule rows, per plan_EN.md §10.
+- **API `GET/POST/PUT /api/tax/vat`** — rules in force (source + version),
+  transaction determination, and format validation; zod-validated, rules via
+  `loadRuleSet(db, 'vat', VAT_RULES)`.
+- **Compliance check `vat-reverse-charge`** (11th check) — every EU entity
+  must hold a format-valid VAT ID or its intra-EU flows lose the art. 138/196
+  treatment. MESP (ES, no `vatNumber` by design since Phase 0) is the real
+  failing case: score 67 → `fail`.
+- **Tests:** `src/lib/tax/vat/engine.test.ts` — the 7 canonical scenarios from
+  the plan (incl. the revoked-ID adversarial flip) + supporting regimes,
+  half-up rounding and format validation.
+- **Notes:** `docs/study-notes/vat-eu.md` — the legal matrix, the four
+  journal-entry litmus derivations, and the documented simplifications
+  (OSS/distance-selling, triangulation and reduced rates not modelled).
+
+Verified: `npm test` = 309 passed (+16) · `npx eslint .` = 0 errors · `npm run build` clean.
+
+---
+
+Closed the two P0 Stage-A maintenance items that have no external trigger
+dependency. Golden values and seeded data are unchanged; only defensive behavior
+improved.
+
+- **TD-01 / LOW.4 — Route input validation:**
+  - `GET /api/forecast?period=` now uses the shared `parsePeriodParam` helper and
+    returns `400` for malformed/empty strings instead of silently falling back to
+    the current year.
+  - `POST /api/forecast` now validates `body.period` and rejects non-numeric
+    assumption fields (`revenueGrowthRate`, `capexGrowthRate`,
+    `workingCapitalDays`, `debtRepaymentSchedule`) with `400` instead of silently
+    ignoring them and using defaults.
+  - `GET /api/consolidation?limit=` is now clamped to `1..100` (default 20),
+    preventing unbounded `ConsolidationRun` reads.
+  - Added route-level tests for the new validation behavior.
+
+- **TD-03 / LOW.3 — Interest rounding drift:**
+  - `src/lib/finance/project.ts` simple-interest branch now rounds the accrual
+    with `round2` before it flows into the income statement, matching the
+    debt-sweep path. Prevents sub-cent float drift from accumulating across long
+    projection horizons.
+  - Added a kernel test pinning a sub-cent interest product to the rounded cent.
+
+Verified: `npm test` = 292 passed (+4) · `npx eslint .` = 0 errors · `npm run build` clean.
+
+---
+
+## 2026-07-21 — Stage A: TD-02 forecast anchor IC elimination
+
+Closed the remaining Stage-A maintenance item (BACKLOG-COGS-MARGIN). The forecast
+now anchors on the IC-eliminated, FX-translated consolidated statements from the
+consolidation engine instead of a raw sum of entity trial balances.
+
+- **TD-02 / BACKLOG-COGS-MARGIN — Forecast anchor without IC elimination:**
+  - `src/app/api/forecast/route.ts` now calls `computeConsolidation` for the
+    year-end period rather than summing trial balances directly. This removes
+    intercompany revenue from the opening anchor before the catalog margin is
+    applied, correcting systematically overstated projected COGS whenever IC
+    volume is material.
+  - Added a route test pinning that projected year+1 revenue grows off the
+    consolidated (IC-eliminated) revenue base.
+
+Verified: `npm test` = 293 passed (+1) · `npx eslint .` = 0 errors · `npm run build` clean.
+
 **Gate convention.** Unless noted, each batch was verified with `npm test`,
 `npx eslint .` (0 errors), and `npm run build` with `ignoreBuildErrors: false`
 (so the TypeScript step really runs). Test/lint counts are quoted per batch

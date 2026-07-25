@@ -119,7 +119,21 @@ async function buildEntityFinancials(
   }
 
   const { incomeStatement: is, balanceSheet: bs, cashFlow: cf } = stmts;
-  const rate = await getExchangeRate(entity.localCurrency, periodDate, 'closing');
+
+  // Pre-resolve FX rates for the distinct non-EUR currencies used by this
+  // entity's trial-balance rows. EUR-functional entities may hold cash or other
+  // monetary balances in multiple currencies; each row is translated at its own
+  // currency's closing rate. The cache avoids repeated DB lookups for the same
+  // currency within one entity build.
+  const rateCache = new Map<string, number>();
+  rateCache.set('EUR', 1.0);
+  async function resolveRate(currency: string): Promise<number> {
+    const cached = rateCache.get(currency);
+    if (cached !== undefined) return cached;
+    const rate = await getExchangeRate(currency, periodDate, 'closing');
+    rateCache.set(currency, rate);
+    return rate;
+  }
 
   // Aggregate trial balance entries into financial statement line items
   let storedDeferredTaxAsset = 0;
@@ -129,7 +143,8 @@ async function buildEntityFinancials(
     // (`!amountEUR`) treats a valid zero EUR amount as missing and would
     // re-derive it from a non-zero amountLocal, corrupting clearing entries (BUG-01).
     if (amountEUR == null && entry.amountLocal != null) {
-      amountEUR = convertToEUR(entry.amountLocal, entry.exchangeRateUsed || rate);
+      const rate = entry.exchangeRateUsed ?? (await resolveRate(entry.currency));
+      amountEUR = convertToEUR(entry.amountLocal, rate);
     }
     addEntry(stmts, entry.groupCOACode, amountEUR);
     // Capture the booked DTA (AST-010) before it rolls into otherNonCurrentAssets,

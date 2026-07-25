@@ -36,23 +36,6 @@ that surface.
 
 ---
 
-### TD-02 — Forecast anchor without IC elimination (BACKLOG-COGS-MARGIN)
-
-**Where:** `src/app/api/forecast/route.ts`, `buildRealAnnualStatements`.
-**Effort:** Medium (structural). **Risk:** Med when IC is material.
-
-The forecast anchor sums all entity trial balances **without** intercompany
-elimination. `loadCatalogMargin` then derives a gross-margin rate off that
-IC-inflated revenue base, producing systematically incorrect COGS projections
-whenever IC is material. The structural fix is to anchor on `computeConsolidation`
-(already done in `/api/consolidation/projection`) rather than a raw trial-balance
-sum.
-
-**Trigger:** the multi-entity forecast milestone. (BUG-07; related to the
-completed Operations → forecast link.)
-
----
-
 ### TD-03 — Interest rounding drift over long horizons (LOW.3)
 
 **Where:** `src/lib/finance/project.ts:199`, simple-interest branch.
@@ -69,20 +52,26 @@ balance-check assertion on projected sheets. (BUG-11 + S2-02.)
 
 ---
 
-### TD-04 — FX deferred polish (from MEDIUM.1)
+### TD-04 — FX deferred polish (from MEDIUM.1) ✅ 2026-07-21
 
-**Where:** `src/lib/finance/translation.ts` and the FX rate model.
-**Effort:** Medium. **Risk:** Low (out of scope for the all-EUR demo).
+**Where:** `src/lib/finance/translation.ts`, FX rate model and consolidation
+engine. **Effort:** Medium. **Risk:** Low.
 
-Three refinements remain on the IAS 21 translation path:
+Delivered:
 
-- Per-tranche historical equity rates (v1 uses acquisition-date or closing).
-- CTA recycling to P&L on disposal (IAS 21 §48) — out of scope until disposals
-  are modelled.
-- Period-weighted average rates, once monthly FX data lands (v1 uses a single
-  average/closing pair).
+- Free FX data import from [Frankfurter](https://www.frankfurter.app) via
+  `src/lib/fx-provider/frankfurter.ts` and `POST /api/fx/fetch`.
+- Daily closing rates + simple monthly averages persisted to `ExchangeRate`.
+- Multi-currency cash ledger rows for EUR-functional entities
+  (`src/lib/consolidation-engine.ts` row-level FX resolution).
+- Demo entity `MMULT` exercising EUR/USD/GBP cash in the template pack.
 
-**Trigger:** disposals get modelled, or monthly FX data is imported.
+Still deferred until disposals are modelled:
+
+- CTA recycling to P&L on disposal (IAS 21 §48).
+- True transaction-date weighted average rates (needs transaction-level FX data).
+
+**Trigger:** disposals get modelled, or transaction-level FX data lands.
 
 ---
 
@@ -95,6 +84,66 @@ scope for the single-tenant model (`INV-SINGLE-TENANT`), but the natural next st
 if the app ever serves multiple groups.
 
 **Trigger:** the app needs to serve more than one group.
+
+---
+
+### TD-06 — VAT engine simplifications (from Phase 1)
+
+**Where:** `src/lib/tax/vat/` (engine + rules); see `docs/study-notes/vat-eu.md` §3.
+**Effort:** Medium. **Risk:** Low for the demo; blocking for any real filing.
+
+Four conscious scope cuts in the Phase 1 VAT engine:
+
+- **Real VIES** is stubbed behind `ViesClient` (format-only). A well-formed VAT
+  ID is not proof of registration; regime flips depend on verification.
+- **B2C intra-EU goods** are taxed at origin — the €10,000 distance-selling
+  threshold and OSS (art. 59c ff.) are not modelled.
+- **ES 21 % / FR 20 % rates** carry `confidence: to-verify` pending an EC TEDB
+  check (PT 23 % / DE 19 % are verified).
+- **No `'vat'` RuleSet is seeded** — the engine runs on the in-code fallback
+  rows, so rates are not yet versioned in the database.
+
+**Trigger:** the first real (non-demo) company pack, or any real VAT filing.
+
+---
+
+## Resolved issues
+
+### TD-01 — Route input validation (LOW.4) ✅ 2026-07-21
+
+Fixed in `src/app/api/forecast/route.ts` and `src/app/api/consolidation/route.ts`.
+`GET /api/forecast` and `POST /api/forecast` now reject malformed periods and
+non-numeric assumption fields with `400`; `GET /api/consolidation?limit=` is
+clamped to `1..100`. See `CHANGELOG.md` (2026-07-21).
+
+### TD-02 — Forecast anchor without IC elimination (BACKLOG-COGS-MARGIN) ✅ 2026-07-21
+
+Fixed in `src/app/api/forecast/route.ts`: the forecast now anchors on the
+IC-eliminated, FX-translated group statements from `computeConsolidation`
+instead of a raw trial-balance sum. This removes intercompany volume from the
+opening revenue base before the catalog margin is applied, correcting
+systematically overstated projected COGS. See `CHANGELOG.md` (2026-07-21).
+
+### TD-03 — Interest rounding drift over long horizons (LOW.3) ✅ 2026-07-21
+
+Fixed in `src/lib/finance/project.ts`: the simple-interest branch now rounds the
+accrual with `round2` before use. See `CHANGELOG.md` (2026-07-21).
+
+### TD-04 — FX deferred polish (MEDIUM.1) ✅ 2026-07-21
+
+Free FX feed from Frankfurter + multi-currency cash ledger rows. See
+`CHANGELOG.md` (2026-07-21) and the resolved notes in the Deferred section above.
+
+### TD-07 — IFRS 15 revenue recognition + transfer-pricing documentation (Phase 2) ✅ 2026-07-21
+
+Delivered in `src/lib/finance/revenue-recognition.ts` and
+`src/lib/finance/tp-documentation.ts`. Pure IFRS 15 engine with exact-cent
+closure; master/local TP file JSON builders; policy stored in the template pack
+and persisted on seed. See `CHANGELOG.md` (2026-07-21) and
+`docs/study-notes/ifrs15-tp.md`.
+
+**Residual gap:** the revenue-recognition engine is not yet wired into the
+consolidation roll-forward (it runs as a standalone contract-level module).
 
 ---
 
@@ -116,10 +165,10 @@ Areas the code audit did **not** cover — not known-bad, just unverified:
 
 ## Invariants that keep the deferred items safe (confirmed intact 2026-06-22)
 
-| Invariant | Status |
-|-----------|--------|
-| INV-IRC-ACTUALS — Stored IRC authoritative for actuals | Intact. The former BUG-05 gap was forecast-only (`computeTaxForProjections`). |
-| INV-CTA-OCI — CTA in OCI, not P&L | Intact. Stress-confirmed (S2-10). |
-| INV-SUBTOTALS-RECOMPUTED — double-derive safe; costs stored negative | Intact. BUG-03/06 were bugs *against* the convention; the convention itself is sound. |
-| INV-SINGLE-TENANT — no login; `ADMIN_TOKEN` gates destructive routes | Intact. Underpins TD-05 being deferred. |
-| INV-ALL-EUR-DEMO — demo all-EUR; CTA/FX exercised in tests + README only | Intact. Golden tests pass. Underpins TD-04 being deferred. |
+| Invariant                                                                | Status                                                                                |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| INV-IRC-ACTUALS — Stored IRC authoritative for actuals                   | Intact. The former BUG-05 gap was forecast-only (`computeTaxForProjections`).         |
+| INV-CTA-OCI — CTA in OCI, not P&L                                        | Intact. Stress-confirmed (S2-10).                                                     |
+| INV-SUBTOTALS-RECOMPUTED — double-derive safe; costs stored negative     | Intact. BUG-03/06 were bugs *against* the convention; the convention itself is sound. |
+| INV-SINGLE-TENANT — no login; `ADMIN_TOKEN` gates destructive routes     | Intact. Underpins TD-05 being deferred.                                               |
+| INV-ALL-EUR-DEMO — demo all-EUR; CTA/FX exercised in tests + README only | Intact. Golden tests pass. Underpins TD-04 being deferred.                            |

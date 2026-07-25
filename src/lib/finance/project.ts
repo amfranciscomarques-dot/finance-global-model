@@ -196,7 +196,9 @@ export function projectPeriod(
     bs.shortTermDebt = o.balanceSheet.shortTermDebt - (sched.repayment - payLong);
   } else {
     // Simple roll-forward: interest on the OPENING balance; net change → long-term.
-    interestMag = a.interestRate * openingDebt;
+    // Round the accrual to the cent so float drift cannot accumulate across long
+    // horizons (LOW.3 / BUG-11); the sweep path already returns rounded values.
+    interestMag = round2(a.interestRate * openingDebt);
     bs.shortTermDebt = o.balanceSheet.shortTermDebt;
     // Floor closing debt at 0: a netDebtChange more negative than the outstanding
     // long-term principal would otherwise drive the entity into a net-creditor

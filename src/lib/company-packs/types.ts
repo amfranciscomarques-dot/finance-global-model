@@ -9,6 +9,7 @@
 // ============================================================
 
 import type { OperationalModel } from '@/lib/operations/types';
+import type { TransferPricingPolicy } from '@/lib/finance/transfer-pricing';
 
 // Optional operational catalog for a manufacturing/trading entity. When
 // present, the pack's buildTrialBalance drives the entity's REV-001/COGS-*
@@ -107,4 +108,6 @@ export interface CompanyPack {
   // Operational catalogs keyed by owning entity code. The generic seeder loads
   // these into the Product/RawMaterial/BillOfMaterial/SalesMix tables.
   operations?: PackOperations[];
+  /** Group transfer-pricing policy (Phase 2). */
+  transferPricingPolicy?: TransferPricingPolicy;
 }

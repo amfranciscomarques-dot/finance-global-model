@@ -122,6 +122,17 @@ describe('projectPeriod — balance by construction', () => {
     projectPeriod(opening, { ...deriveDefaultAssumptions(opening), revenueGrowthRate: 0.5 });
     expect(JSON.stringify(opening)).toBe(before);
   });
+
+  it('rounds simple interest to the cent so drift cannot accumulate (LOW.3)', () => {
+    const a = deriveDefaultAssumptions(opening);
+    // Pick a rate that yields a sub-cent product against the opening debt of 260:
+    // 0.12345 * 260 = 32.097 → must round to 32.10, not stay as a float.
+    const customRate = 0.12345;
+    const closing = projectPeriod(opening, { ...a, interestRate: customRate });
+    expect(closing.incomeStatement.interestExpense).toBe(-32.1);
+    // The sheet still reconciles after the rounded interest is plugged.
+    expect(Math.abs(closing.balanceSheet.balanceCheck)).toBeLessThan(1e-6);
+  });
 });
 
 describe('deriveDefaultAssumptions', () => {

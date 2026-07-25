@@ -1,16 +1,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { parsePeriodParam } from '@/lib/period';
+import { computeConsolidation } from '@/lib/consolidation-engine';
 import { loadOperationalModel, listOperationalEntityCodes } from '@/lib/operations/from-db';
 import { buildOperationalStatement } from '@/lib/operations/rollup';
 import {
-  addEntry,
-  createEmptyBS,
-  createEmptyCF,
-  createEmptyIS,
-  deriveBalanceSheet,
-  deriveCashFlow,
   deriveDefaultAssumptions,
-  deriveIncomeStatement,
   projectPeriod,
   simulateProjection,
   CASH_FLOW_METRICS,
@@ -60,54 +55,48 @@ function relBands(summary: MetricSummary): { up: number; down: number } {
 }
 
 // ============================================================
-// REAL DATA — aggregate the year's actual trial balances into one derived,
-// balanced statement set (the opening state for the projection kernel).
+// REAL DATA — anchor the forecast on the IC-eliminated, FX-translated group
+// statements produced by the consolidation engine (TD-02). This replaces the
+// previous raw trial-balance sum, which inflated the revenue base with
+// intercompany volume and produced systematically wrong COGS projections when a
+// catalog margin was applied.
 //
-// The model stores annual actuals as a single year-end snapshot (no monthly
-// history), so we sum every actual trial-balance entry for the year and run the
-// finance-domain derivation. Pure read — no ConsolidationRun row is written.
+// The consolidation engine expects a single period snapshot, so we target the
+// year-end month (December). Pure read — no ConsolidationRun row is written, but
+// elimination flags are refreshed by computeConsolidation, matching the behaviour
+// of /api/consolidation/projection.
 // ============================================================
-async function buildRealAnnualStatements(
+async function buildConsolidatedAnnualStatements(
   year: number,
 ): Promise<{ statements: FinancialStatements; yearEndCash: number } | null> {
-  const startDate = new Date(year, 0, 1);
-  const endDate = new Date(year, 11, 31);
+  const periodDate = new Date(`${year}-12-01`);
+  const hasData = (await db.trialBalance.count({
+    where: { period: periodDate, periodType: 'actual' },
+  })) > 0;
+  if (!hasData) return null;
 
-  const entries = await db.trialBalance.findMany({
-    where: { period: { gte: startDate, lte: endDate }, periodType: 'actual' },
-    select: { entityId: true, period: true, groupCOACode: true, amountEUR: true },
+  const entities = await db.entity.findMany({
+    where: { isActive: true },
+    select: { code: true },
+    orderBy: { code: 'asc' },
+  });
+  if (entities.length === 0) return null;
+
+  const period = `${year}-${String(12).padStart(2, '0')}`;
+  const result = await computeConsolidation({
+    period,
+    entityCodes: entities.map((e) => e.code),
+    scenarioType: 'base',
   });
 
-  if (entries.length === 0) return null;
-
-  // S2-07 — collapse to ONE year-end snapshot per entity. Trial balances are
-  // YTD-cumulative, so if an import lands one row per month (rather than a single
-  // year-end close), summing the whole range stacks every cumulative balance
-  // additively and overstates the anchor N×. Keep only each entity's latest
-  // snapshot date within the year (its December close); a single-snapshot import
-  // (the demo) is unaffected and the golden numbers are unchanged.
-  const latestPeriodByEntity = new Map<string, number>();
-  for (const e of entries) {
-    const t = e.period.getTime();
-    const cur = latestPeriodByEntity.get(e.entityId);
-    if (cur === undefined || t > cur) latestPeriodByEntity.set(e.entityId, t);
-  }
-
-  const stmts: FinancialStatements = {
-    incomeStatement: createEmptyIS(),
-    balanceSheet: createEmptyBS(),
-    cashFlow: createEmptyCF(),
+  return {
+    statements: {
+      incomeStatement: result.incomeStatement,
+      balanceSheet: result.balanceSheet,
+      cashFlow: result.cashFlow,
+    },
+    yearEndCash: result.balanceSheet.cash,
   };
-  for (const e of entries) {
-    if (e.period.getTime() !== latestPeriodByEntity.get(e.entityId)) continue;
-    addEntry(stmts, e.groupCOACode, e.amountEUR);
-  }
-
-  deriveIncomeStatement(stmts.incomeStatement);
-  deriveBalanceSheet(stmts.balanceSheet, stmts.incomeStatement);
-  deriveCashFlow(stmts.cashFlow, stmts.incomeStatement);
-
-  return { statements: stmts, yearEndCash: stmts.balanceSheet.cash };
 }
 
 // Map the UI's percentage/day assumptions onto the kernel's driver set, anchored
@@ -370,14 +359,31 @@ function buildForecast(
   };
 }
 
-function parseAssumptions(body: Record<string, unknown>): ForecastAssumptions {
-  const num = (v: unknown, fallback: number) => (typeof v === 'number' && isFinite(v) ? v : fallback);
-  return {
-    revenueGrowthRate: num(body.revenueGrowthRate, DEFAULT_ASSUMPTIONS.revenueGrowthRate),
-    capexGrowthRate: num(body.capexGrowthRate, DEFAULT_ASSUMPTIONS.capexGrowthRate),
-    workingCapitalDays: num(body.workingCapitalDays, DEFAULT_ASSUMPTIONS.workingCapitalDays),
-    debtRepaymentSchedule: num(body.debtRepaymentSchedule, DEFAULT_ASSUMPTIONS.debtRepaymentSchedule),
-  };
+type AssumptionParseResult =
+  | { ok: true; assumptions: ForecastAssumptions }
+  | { ok: false; errors: string[] };
+
+function parseAssumptions(body: Record<string, unknown>): AssumptionParseResult {
+  const keys: (keyof ForecastAssumptions)[] = [
+    'revenueGrowthRate',
+    'capexGrowthRate',
+    'workingCapitalDays',
+    'debtRepaymentSchedule',
+  ];
+  const errors: string[] = [];
+  const assumptions = { ...DEFAULT_ASSUMPTIONS };
+
+  for (const key of keys) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'number' || !isFinite(v)) {
+      errors.push(`${key} must be a finite number`);
+    } else {
+      assumptions[key] = v;
+    }
+  }
+
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, assumptions };
 }
 
 // ============================================================
@@ -386,10 +392,13 @@ function parseAssumptions(body: Record<string, unknown>): ForecastAssumptions {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') || '2024-12';
-    const year = parseInt(period.substring(0, 4), 10) || new Date().getFullYear();
+    const parsedPeriod = parsePeriodParam(searchParams.get('period'));
+    if (!parsedPeriod.ok) {
+      return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+    }
+    const year = parsedPeriod.periodDate.getFullYear();
 
-    const real = await buildRealAnnualStatements(year);
+    const real = await buildConsolidatedAnnualStatements(year);
     if (!real) {
       return NextResponse.json(
         { error: `No actual trial-balance data found for ${year}` },
@@ -413,11 +422,18 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const period = typeof body.period === 'string' ? body.period : '2024-12';
-    const year = parseInt(period.substring(0, 4), 10) || new Date().getFullYear();
-    const assumptions = parseAssumptions(body);
+    const parsedPeriod = parsePeriodParam(body.period);
+    if (!parsedPeriod.ok) {
+      return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+    }
+    const year = parsedPeriod.periodDate.getFullYear();
 
-    const real = await buildRealAnnualStatements(year);
+    const parsedAssumptions = parseAssumptions(body);
+    if (!parsedAssumptions.ok) {
+      return NextResponse.json({ error: 'Validation failed', details: parsedAssumptions.errors }, { status: 400 });
+    }
+
+    const real = await buildConsolidatedAnnualStatements(year);
     if (!real) {
       return NextResponse.json(
         { error: `No actual trial-balance data found for ${year}` },
@@ -426,7 +442,13 @@ export async function POST(request: Request) {
     }
 
     const catalogMarginRate = await loadCatalogMargin();
-    const data = buildForecast(real.statements, real.yearEndCash, year, assumptions, catalogMarginRate);
+    const data = buildForecast(
+      real.statements,
+      real.yearEndCash,
+      year,
+      parsedAssumptions.assumptions,
+      catalogMarginRate,
+    );
     return NextResponse.json({
       success: true,
       message: 'Forecast recalculated from real year-end cash flow',

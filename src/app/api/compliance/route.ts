@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { buildStatements } from '@/lib/finance';
-import { getTaxProvider, reconcileGroupTax } from '@/lib/tax';
+import { getTaxProvider, reconcileGroupTax, EU_MEMBER_STATES, validateVatFormat } from '@/lib/tax';
 import { categorizeCoaCode } from '@/lib/coa-data';
 import type { TaxJurisdiction } from '@/lib/types';
 
@@ -459,6 +459,39 @@ export async function GET(request: NextRequest) {
       .sort((a, b) => Math.abs(b.drift) - Math.abs(a.drift));
 
     // ============================================================
+    // 11. VAT Reverse Charge (Phase 1 — plan_EN.md §5.2)
+    //
+    // Every EU entity that trades cross-border must hold a VIES-valid VAT ID:
+    // without one, the group cannot apply the art. 138 exemption (goods) or
+    // the art. 196 reverse charge (services) on its intra-EU flows — the
+    // supplies fall back to taxed-at-origin. The check verifies presence +
+    // format (real VIES is out of scope, stubbed in the VAT engine).
+    // The demo pack deliberately leaves MESP (ES) unregistered so this check
+    // has a real failing case.
+    // ============================================================
+    const euEntities = entities.filter((e) => EU_MEMBER_STATES.has(e.countryCode.toUpperCase()));
+    const vatIssues: string[] = [];
+    let vatPassCount = 0;
+
+    for (const entity of euEntities) {
+      if (!entity.vatNumber) {
+        vatIssues.push(`${entity.code}: no VAT ID (intra-EU flows taxed at origin)`);
+      } else {
+        const v = validateVatFormat(entity.countryCode, entity.vatNumber);
+        if (v.valid) {
+          vatPassCount++;
+        } else {
+          vatIssues.push(`${entity.code}: VAT ID ${v.reason}`);
+        }
+      }
+    }
+
+    const vatScore = euEntities.length > 0
+      ? Math.round((vatPassCount / euEntities.length) * 100)
+      : 100; // No EU entities → nothing to reverse-charge
+    const vatStatus: 'pass' | 'warning' | 'fail' = vatScore >= 95 ? 'pass' : (vatScore >= 80 ? 'warning' : 'fail');
+
+    // ============================================================
     // Build Checks Array
     // ============================================================
     const checks = [
@@ -577,6 +610,20 @@ export async function GET(request: NextRequest) {
         score: taxScore,
         details: taxDetails,
         affectedEntities: taxAffected,
+      },
+      {
+        id: 'vat-reverse-charge',
+        name: 'VAT Reverse Charge',
+        description: 'EU entities hold a valid VAT ID for intra-EU reverse charge (art. 138/196)',
+        category: 'regulatory' as const,
+        status: vatStatus,
+        score: vatScore,
+        details: euEntities.length > 0
+          ? (vatIssues.length > 0
+            ? `${vatPassCount} of ${euEntities.length} EU entities have a format-valid VAT ID. Issues: ${vatIssues.join('; ')}`
+            : `All ${euEntities.length} EU entities have a format-valid VAT ID for intra-EU reverse charge.`)
+          : 'No EU entities — intra-EU reverse charge not applicable.',
+        affectedEntities: vatIssues.map((i) => i.split(':')[0]),
       },
     ];
 

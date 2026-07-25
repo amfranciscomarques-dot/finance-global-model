@@ -14,6 +14,9 @@ import { spainProvider, usaProvider, createFlatRateProvider } from './jurisdicti
 export * from './types';
 export * from './reconcile';
 export * from './deferred-tax';
+export * from './vat/types';
+export * from './vat/rules';
+export * from './vat/engine';
 export { portugalProvider, PT_TAX_CONFIG, createPortugalProvider } from './jurisdictions/portugal';
 export { spainProvider, usaProvider, createFlatRateProvider } from './jurisdictions/flat-rate';
 
