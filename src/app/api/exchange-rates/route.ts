@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 const exchangeRateCreateSchema = z.object({
   currency: z.string().length(3),
-  rateDate: z.string().min(1), // YYYY-MM-DD format
+  rateDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'rateDate must be in YYYY-MM-DD format'),
   rateType: z.enum(['closing', 'average', 'historical']).default('closing'),
   rate: z.number().positive(),
   source: z.string().default('ECB'),
@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
     const rateType = searchParams.get('rateType') || '';
     const dateFrom = searchParams.get('dateFrom') || '';
     const dateTo = searchParams.get('dateTo') || '';
-    const limit = parseInt(searchParams.get('limit') || '100');
+    const parsedLimit = parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 1000);
 
     const where: Record<string, unknown> = {};
 

@@ -329,3 +329,109 @@ export function recognizeContractRevenue(
 
   return { events, summary };
 }
+
+// ------------------------------------------------------------
+// Contract-level roll-forward (Contract Asset / Contract Liability schedule)
+// ------------------------------------------------------------
+
+export interface ContractBillingSchedule {
+  /** Period (YYYY-MM) in which an invoice is issued. */
+  period: string;
+  /** Invoiced amount (excluding VAT). */
+  amount: number;
+}
+
+export interface ContractSchedulePeriod {
+  period: string; // YYYY-MM
+  openingContractAsset: number;
+  openingContractLiability: number;
+  billed: number;
+  recognized: number;
+  closingContractAsset: number;
+  closingContractLiability: number;
+  netPosition: number; // positive = contract asset (unbilled), negative = contract liability (deferred)
+}
+
+export interface ContractRollforwardResult {
+  contractCode: string;
+  currency: string;
+  periods: ContractSchedulePeriod[];
+  totalBilled: number;
+  totalRecognized: number;
+  closingNetPosition: number;
+}
+
+/**
+ * Roll forward an IFRS 15 contract across periods, tracking cumulative billings vs
+ * recognized revenue to determine the period-end Contract Asset (unbilled revenue)
+ * or Contract Liability (deferred revenue) position under IFRS 15 §105–109.
+ */
+export function rollforwardContractRevenue(
+  contract: RevenueContract,
+  billings: ContractBillingSchedule[] = [],
+): ContractRollforwardResult {
+  const recognizedContract = recognizeContractRevenue(contract);
+
+  // Collect all periods touched by recognition events or billing schedules
+  const periodsSet = new Set<string>();
+  for (const e of recognizedContract.events) {
+    if (/^\d{4}-\d{2}$/.test(e.period)) periodsSet.add(e.period);
+  }
+  for (const b of billings) {
+    if (/^\d{4}-\d{2}$/.test(b.period)) periodsSet.add(b.period);
+  }
+
+  const sortedPeriods = Array.from(periodsSet).sort();
+
+  // Aggregate recognized amounts and billings per period
+  const recognizedByPeriod = new Map<string, number>();
+  for (const e of recognizedContract.events) {
+    recognizedByPeriod.set(e.period, round2((recognizedByPeriod.get(e.period) ?? 0) + e.amount));
+  }
+
+  const billedByPeriod = new Map<string, number>();
+  for (const b of billings) {
+    billedByPeriod.set(b.period, round2((billedByPeriod.get(b.period) ?? 0) + b.amount));
+  }
+
+  let cumBilled = 0;
+  let cumRecognized = 0;
+  const schedule: ContractSchedulePeriod[] = [];
+
+  for (const p of sortedPeriods) {
+    const openingNet = round2(cumRecognized - cumBilled);
+    const openingAsset = openingNet > 0 ? openingNet : 0;
+    const openingLiability = openingNet < 0 ? round2(-openingNet) : 0;
+
+    const billed = billedByPeriod.get(p) ?? 0;
+    const recognized = recognizedByPeriod.get(p) ?? 0;
+
+    cumBilled = round2(cumBilled + billed);
+    cumRecognized = round2(cumRecognized + recognized);
+
+    const closingNet = round2(cumRecognized - cumBilled);
+    const closingAsset = closingNet > 0 ? closingNet : 0;
+    const closingLiability = closingNet < 0 ? round2(-closingNet) : 0;
+
+    schedule.push({
+      period: p,
+      openingContractAsset: openingAsset,
+      openingContractLiability: openingLiability,
+      billed,
+      recognized,
+      closingContractAsset: closingAsset,
+      closingContractLiability: closingLiability,
+      netPosition: closingNet,
+    });
+  }
+
+  return {
+    contractCode: contract.code,
+    currency: contract.currency,
+    periods: schedule,
+    totalBilled: round2(cumBilled),
+    totalRecognized: round2(cumRecognized),
+    closingNetPosition: round2(cumRecognized - cumBilled),
+  };
+}
+

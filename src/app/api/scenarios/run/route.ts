@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 const scenarioRunSchema = z.object({
   scenarioId: z.string().min(1),
-  basePeriod: z.string().regex(/^\d{4}-\d{2}$/, 'Period must be in YYYY-MM format'),
+  basePeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   entityCodes: z.array(z.string()).min(1, 'At least one entity code is required'),
 });
 

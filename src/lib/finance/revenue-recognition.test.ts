@@ -13,6 +13,7 @@ import {
   estimateVariableConsideration,
   recognizeContractRevenue,
   recognizeRevenue,
+  rollforwardContractRevenue,
   type AllocatedObligation,
   type PerformanceObligation,
   type RevenueContract,
@@ -259,3 +260,89 @@ describe('combined IFRS 15 walk-through', () => {
     expect(warranty.reduce((s, e) => s + e.amount, 0)).toBe(100_000);
   });
 });
+
+describe('rollforwardContractRevenue — Contract Asset / Contract Liability tracking', () => {
+  it('tracks upfront billing as a contract liability (deferred revenue) reversing over time', () => {
+    const contract: RevenueContract = {
+      code: 'C-SAAS-UPFRONT',
+      transactionPrice: 120_000,
+      currency: 'EUR',
+      performanceObligations: [
+        ob({
+          code: 'SUBSCRIPTION',
+          standaloneSellingPrice: 120_000,
+          recognitionPattern: 'over-time',
+          startPeriod: '2024-01',
+          endPeriod: '2024-12',
+        }),
+      ],
+    };
+
+    // Billed 100% upfront in 2024-01
+    const billings = [{ period: '2024-01', amount: 120_000 }];
+    const rollforward = rollforwardContractRevenue(contract, billings);
+
+    expect(rollforward.totalBilled).toBe(120_000);
+    expect(rollforward.totalRecognized).toBe(120_000);
+    expect(rollforward.closingNetPosition).toBe(0);
+    expect(rollforward.periods).toHaveLength(12);
+
+    // In 2024-01: Billed 120k, recognized 10k -> closing liability 110k (netPosition -110k)
+    const p1 = rollforward.periods[0];
+    expect(p1.period).toBe('2024-01');
+    expect(p1.billed).toBe(120_000);
+    expect(p1.recognized).toBe(10_000);
+    expect(p1.closingContractLiability).toBe(110_000);
+    expect(p1.closingContractAsset).toBe(0);
+    expect(p1.netPosition).toBe(-110_000);
+
+    // In 2024-06 (halfway): 60k recognized, 120k billed -> 60k liability
+    const p6 = rollforward.periods[5];
+    expect(p6.period).toBe('2024-06');
+    expect(p6.closingContractLiability).toBe(60_000);
+
+    // In 2024-12 (contract completion): fully recognized and cleared
+    const p12 = rollforward.periods[11];
+    expect(p12.period).toBe('2024-12');
+    expect(p12.closingContractLiability).toBe(0);
+    expect(p12.closingContractAsset).toBe(0);
+    expect(p12.netPosition).toBe(0);
+  });
+
+  it('tracks delivery before billing as a contract asset (unbilled revenue)', () => {
+    const contract: RevenueContract = {
+      code: 'C-DELIVERY-FIRST',
+      transactionPrice: 50_000,
+      currency: 'EUR',
+      performanceObligations: [
+        ob({
+          code: 'DELIVERY',
+          standaloneSellingPrice: 50_000,
+          recognitionPattern: 'point-in-time',
+          deliveryPeriod: '2024-02',
+        }),
+      ],
+    };
+
+    // Delivered in 2024-02, billed in 2024-04
+    const billings = [{ period: '2024-04', amount: 50_000 }];
+    const rollforward = rollforwardContractRevenue(contract, billings);
+
+    expect(rollforward.periods).toHaveLength(2);
+
+    const pFeb = rollforward.periods.find((p) => p.period === '2024-02')!;
+    expect(pFeb.recognized).toBe(50_000);
+    expect(pFeb.billed).toBe(0);
+    expect(pFeb.closingContractAsset).toBe(50_000);
+    expect(pFeb.closingContractLiability).toBe(0);
+    expect(pFeb.netPosition).toBe(50_000);
+
+    const pApr = rollforward.periods.find((p) => p.period === '2024-04')!;
+    expect(pApr.billed).toBe(50_000);
+    expect(pApr.recognized).toBe(0);
+    expect(pApr.closingContractAsset).toBe(0);
+    expect(pApr.closingContractLiability).toBe(0);
+    expect(pApr.netPosition).toBe(0);
+  });
+});
+

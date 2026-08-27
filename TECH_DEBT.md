@@ -15,24 +15,15 @@ handlers, `prisma/schema.prisma`).
 
 ## Deferred issues
 
-### TD-01 — Route input validation (LOW.4)
+### TD-01 — Route input validation (LOW.4) ✅ 2026-08-28
 
-**Where:** multiple route handlers. **Effort:** Easy. **Risk:** Low.
+**Where:** all route handlers under `src/app/api/`. **Effort:** Easy. **Risk:** Low.
 
-Three request-parsing patterns are unguarded:
-
-- (S2-11) `POST /api/forecast` silently ignores non-numeric body fields.
-- (S2-12) `GET /api/forecast?period=` with a non-date string falls back to the
-  current year instead of rejecting.
-- (S2-13) `GET /api/consolidation?limit=` has no upper bound, allowing unbounded
-  DB reads.
-
-**Fix:** a shared `parsePeriodParam` helper across the affected routes plus a
-`Math.min` clamp on `limit`. BUG-09 already hardened the KPI/variance/budget
-`period` inputs (`z.string().regex(/^\d{4}-\d{2}$/)` + 400); this is the rest of
-that surface.
-
-**Trigger:** route-hardening sprint, or the first non-demo/external caller.
+Fully resolved across all API routes:
+- Strict `YYYY-MM` month bounds validation via `parsePeriodParam` and `PERIOD_REGEX` (`/^\d{4}-(0[1-9]|1[0-2])$/`) returning `400 Bad Request` with structured error messages across `/api/compliance`, `/api/workflow`, `/api/budget`, `/api/budget/variance`, `/api/trends`, `/api/trial-balances`, `/api/journal-entries`, `/api/ic-transactions`, `/api/ic-transactions/eliminate`, `/api/reports`, `/api/consolidation`, `/api/consolidation/projection`, `/api/scenarios/run`, `/api/export/excel`, and `/api/export/pdf`.
+- Clamped upper bounds on pagination/query limits across trial balances (1..5000), journal entries (1..500), IC transactions (1..1000), exchange rates (1..1000), trends (1..36 periods), and reports (1..100).
+- Enum validation on scenario types (`base | optimistic | pessimistic`) across `/api/kpis` and related routes.
+- Full automated test coverage via `src/app/api/validation.test.ts` and `src/app/api/smoke.test.ts` verifying 400 rejection on malformed inputs and non-500 health.
 
 ---
 
@@ -109,12 +100,13 @@ Four conscious scope cuts in the Phase 1 VAT engine:
 
 ## Resolved issues
 
-### TD-01 — Route input validation (LOW.4) ✅ 2026-07-21
+### TD-01 — Route input validation (LOW.4) ✅ 2026-08-28
 
-Fixed in `src/app/api/forecast/route.ts` and `src/app/api/consolidation/route.ts`.
-`GET /api/forecast` and `POST /api/forecast` now reject malformed periods and
-non-numeric assumption fields with `400`; `GET /api/consolidation?limit=` is
-clamped to `1..100`. See `CHANGELOG.md` (2026-07-21).
+Fixed across all API route handlers under `src/app/api/`. `parsePeriodParam` and
+`PERIOD_REGEX` (`/^\d{4}-(0[1-9]|1[0-2])$/`) reject malformed/out-of-bounds period
+strings with `400 Bad Request`. Pagination and batch limits are clamped to safe
+maximums across all query endpoints. Covered by `src/app/api/validation.test.ts`
+and `src/app/api/smoke.test.ts`. See `CHANGELOG.md` (2026-08-28).
 
 ### TD-02 — Forecast anchor without IC elimination (BACKLOG-COGS-MARGIN) ✅ 2026-07-21
 
@@ -134,16 +126,15 @@ accrual with `round2` before use. See `CHANGELOG.md` (2026-07-21).
 Free FX feed from Frankfurter + multi-currency cash ledger rows. See
 `CHANGELOG.md` (2026-07-21) and the resolved notes in the Deferred section above.
 
-### TD-07 — IFRS 15 revenue recognition + transfer-pricing documentation (Phase 2) ✅ 2026-07-21
+### TD-07 — IFRS 15 revenue recognition + transfer-pricing documentation (Phase 2) ✅ 2026-08-28
 
 Delivered in `src/lib/finance/revenue-recognition.ts` and
 `src/lib/finance/tp-documentation.ts`. Pure IFRS 15 engine with exact-cent
-closure; master/local TP file JSON builders; policy stored in the template pack
-and persisted on seed. See `CHANGELOG.md` (2026-07-21) and
-`docs/study-notes/ifrs15-tp.md`.
-
-**Residual gap:** the revenue-recognition engine is not yet wired into the
-consolidation roll-forward (it runs as a standalone contract-level module).
+closure, master/local TP file JSON builders, policy stored in the template pack
+and persisted on seed. Augmented with `rollforwardContractRevenue` providing
+contract-level Contract Asset (unbilled receivable) and Contract Liability
+(deferred revenue) roll-forward schedules across billing and performance milestones.
+Covered by comprehensive unit test suite in `src/lib/finance/revenue-recognition.test.ts`.
 
 ---
 

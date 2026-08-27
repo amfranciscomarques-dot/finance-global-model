@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { parsePeriodParam } from '@/lib/period';
 
 export async function GET(request: NextRequest) {
   try {
@@ -7,8 +8,9 @@ export async function GET(request: NextRequest) {
     const entity = searchParams.get('entity') || '';
     const type = searchParams.get('type') || '';
     const status = searchParams.get('status') || '';
-    const period = searchParams.get('period') || '';
-    const limit = parseInt(searchParams.get('limit') || '100');
+    const rawPeriod = searchParams.get('period');
+    const parsedLimit = parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 1000);
 
     const where: Record<string, unknown> = {};
 
@@ -35,8 +37,12 @@ export async function GET(request: NextRequest) {
       where.isEliminated = false;
     }
 
-    if (period) {
-      const periodDate = new Date(period + '-01');
+    if (rawPeriod) {
+      const parsedPeriod = parsePeriodParam(rawPeriod);
+      if (!parsedPeriod.ok) {
+        return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+      }
+      const periodDate = parsedPeriod.periodDate;
       where.period = {
         gte: periodDate,
         lt: new Date(periodDate.getFullYear(), periodDate.getMonth() + 1, 1),

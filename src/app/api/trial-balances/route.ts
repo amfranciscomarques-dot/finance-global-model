@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { z } from 'zod';
+import { parsePeriodParam } from '@/lib/period';
 
 const trialBalanceCreateSchema = z.object({
   entityId: z.string().min(1),
-  period: z.string().min(1), // YYYY-MM format
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   periodType: z.enum(['actual', 'budget', 'forecast']).default('actual'),
   groupCOACode: z.string().min(1),
   amountLocal: z.number(),
@@ -21,20 +22,25 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const entityId = searchParams.get('entityId') || '';
-    const period = searchParams.get('period') || '';
+    const rawPeriod = searchParams.get('period');
     const periodType = searchParams.get('periodType') || '';
     const groupCOACode = searchParams.get('groupCOACode') || '';
     const isIntercompany = searchParams.get('isIntercompany');
     const eliminationStatus = searchParams.get('eliminationStatus') || '';
-    const limit = parseInt(searchParams.get('limit') || '1000');
-    const offset = parseInt(searchParams.get('offset') || '0');
+    const parsedLimit = parseInt(searchParams.get('limit') || '1000', 10);
+    const parsedOffset = parseInt(searchParams.get('offset') || '0', 10);
+    const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 1000, 1), 5000);
+    const offset = Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0);
 
     const where: Record<string, unknown> = {};
 
     if (entityId) where.entityId = entityId;
-    if (period) {
-      const periodDate = new Date(period + '-01');
-      where.period = periodDate;
+    if (rawPeriod) {
+      const parsedPeriod = parsePeriodParam(rawPeriod);
+      if (!parsedPeriod.ok) {
+        return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+      }
+      where.period = parsedPeriod.periodDate;
     }
     if (periodType) where.periodType = periodType;
     if (groupCOACode) where.groupCOACode = groupCOACode;

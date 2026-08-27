@@ -14,7 +14,7 @@ import { buildReportData, type ReportEntity, type StatementKind } from '@/lib/re
 
 const exportQuerySchema = z.object({
   reportType: z.enum(['income_statement', 'balance_sheet', 'cash_flow', 'consolidated_all']),
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'Period must be in YYYY-MM format'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   scenarioType: z.enum(['base', 'optimistic', 'pessimistic']).default('base'),
   entityCodes: z.string().optional(),
 });

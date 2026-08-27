@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { buildStatements, resolveMetric, type StatementMetric } from '@/lib/finance';
+import { PERIOD_REGEX } from '@/lib/period';
 
 // Public trend metric names → canonical statement metric. All metrics roll up
 // through the shared finance pipeline (buildStatements + resolveMetric), so the
@@ -16,12 +17,26 @@ const METRIC_ALIASES: Record<string, StatementMetric> = {
 
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = request.nextUrl;
+    const { searchParams } = new URL(request.url);
     const metricParam = searchParams.get('metric') || 'revenue';
     const periodsParam = searchParams.get('periods') || '2024-01,2024-02,2024-03,2024-04,2024-05,2024-06,2024-07,2024-08,2024-09,2024-10,2024-11,2024-12';
     const entityCode = searchParams.get('entityCode') || undefined;
 
-    const periods = periodsParam.split(',').filter(Boolean);
+    const periods = periodsParam.split(',').map((p) => p.trim()).filter(Boolean);
+    if (periods.length === 0 || periods.length > 36) {
+      return NextResponse.json(
+        { error: 'periods must contain between 1 and 36 period entries' },
+        { status: 400 },
+      );
+    }
+    for (const p of periods) {
+      if (!PERIOD_REGEX.test(p)) {
+        return NextResponse.json(
+          { error: `Invalid period "${p}". Expected YYYY-MM (e.g. 2024-12).` },
+          { status: 400 },
+        );
+      }
+    }
     const metric: StatementMetric = METRIC_ALIASES[metricParam.toLowerCase()] ?? 'revenue';
     // Ratios (margins, leverage) cannot be summed across entities — they must be
     // resolved on the aggregated statements for the consolidated period value.

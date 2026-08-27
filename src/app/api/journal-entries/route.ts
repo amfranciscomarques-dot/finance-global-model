@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import type { TrialBalance } from '@prisma/client';
 import { z } from 'zod';
+import { parsePeriodParam } from '@/lib/period';
 
 // ============================================================
 // ZOD VALIDATION
@@ -16,7 +17,7 @@ const journalEntryLineSchema = z.object({
 });
 
 const journalEntryCreateSchema = z.object({
-  period: z.string().min(1, 'Period is required'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   description: z.string().min(1, 'Description is required'),
   lines: z.array(journalEntryLineSchema).min(2, 'At least 2 lines required'),
 });
@@ -27,16 +28,21 @@ const journalEntryCreateSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') || '';
-    const limit = parseInt(searchParams.get('limit') || '100');
+    const rawPeriod = searchParams.get('period');
+    const parsedLimit = parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 500);
 
     // Fetch manual journal entries from TrialBalance table
     const where: Record<string, unknown> = {
       sourceSystem: 'manual',
     };
 
-    if (period) {
-      const periodDate = new Date(period + '-01');
+    if (rawPeriod) {
+      const parsedPeriod = parsePeriodParam(rawPeriod);
+      if (!parsedPeriod.ok) {
+        return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+      }
+      const periodDate = parsedPeriod.periodDate;
       where.period = {
         gte: periodDate,
         lt: new Date(periodDate.getFullYear(), periodDate.getMonth() + 1, 1),

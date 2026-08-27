@@ -19,7 +19,7 @@ import { z } from 'zod';
 // ============================================================
 
 const querySchema = z.object({
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'Period must be in YYYY-MM format').default('2024-12'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format').default('2024-12'),
   entities: z.string().min(1, 'At least one entity code is required'),
   scenarioType: z.enum(['base', 'optimistic', 'pessimistic']).default('base'),
   years: z.coerce.number().int().min(1).max(10).default(3),

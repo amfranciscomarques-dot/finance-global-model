@@ -6,7 +6,7 @@ import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
 
 const consolidationRunSchema = z.object({
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'Period must be in YYYY-MM format'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   entityCodes: z.array(z.string()).min(1, 'At least one entity code is required'),
   scenarioType: z.enum(['base', 'optimistic', 'pessimistic']).default('base'),
 });

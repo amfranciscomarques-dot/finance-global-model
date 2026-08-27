@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { parsePeriodParam } from '@/lib/period';
 import { buildStatements } from '@/lib/finance';
 import { getTaxProvider, reconcileGroupTax, EU_MEMBER_STATES, validateVatFormat } from '@/lib/tax';
 import { categorizeCoaCode } from '@/lib/coa-data';
@@ -78,13 +79,17 @@ const JURISDICTION_CONFIG: Record<string, { name: string; flag: string; framewor
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') || '2024-12';
+    const parsedPeriod = parsePeriodParam(searchParams.get('period'));
+    if (!parsedPeriod.ok) {
+      return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+    }
+    const { period, periodDate } = parsedPeriod;
 
     // Fetch all entities
     const entities = await db.entity.findMany({ where: { isActive: true } });
 
     // Fetch trial balances for the period
-    const periodStart = new Date(period + '-01');
+    const periodStart = periodDate;
     const periodEnd = new Date(periodStart);
     periodEnd.setMonth(periodEnd.getMonth() + 1);
 

@@ -28,6 +28,12 @@ export async function GET(request: NextRequest) {
     }
     const { period, periodDate } = parsedPeriod;
     const scenarioType = searchParams.get('scenarioType') || 'base';
+    if (!['base', 'optimistic', 'pessimistic'].includes(scenarioType)) {
+      return NextResponse.json(
+        { error: `Invalid scenarioType "${scenarioType}". Expected base, optimistic, or pessimistic.` },
+        { status: 400 },
+      );
+    }
 
     const entities = await db.entity.findMany({ where: { isActive: true } });
     const entityCodes = entities.map((e) => e.code);

@@ -7,7 +7,7 @@ import { parsePeriodParam } from '@/lib/period';
 
 const budgetEntrySchema = z.object({
   entityCode: z.string().min(1),
-  period: z.string().min(1),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   entries: z.array(z.object({
     groupCOACode: z.string().min(1),
     budgetAmount: z.number(),

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { parsePeriodParam } from '@/lib/period';
 
 // ============================================================
 // GET /api/workflow
@@ -7,9 +8,12 @@ import { db } from '@/lib/db';
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') || '2024-12';
+    const parsedPeriod = parsePeriodParam(searchParams.get('period'));
+    if (!parsedPeriod.ok) {
+      return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
+    }
+    const { period, periodDate } = parsedPeriod;
 
-    const periodDate = new Date(period + '-01');
     const nextMonth = new Date(periodDate.getFullYear(), periodDate.getMonth() + 1, 1);
 
     // Step 1: Check entities loaded

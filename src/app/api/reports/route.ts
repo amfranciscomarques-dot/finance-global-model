@@ -14,7 +14,7 @@ const generateReportSchema = z.object({
     'scenario-impact',
     'audit-trail',
   ]),
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'Period must be in YYYY-MM format'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
   scenarioType: z.enum(['base', 'optimistic', 'pessimistic']).default('base'),
   entityCodes: z.array(z.string()).optional(),
 });
@@ -22,7 +22,8 @@ const generateReportSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '20');
+    const parsedLimit = parseInt(searchParams.get('limit') || '20', 10);
+    const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 20, 1), 100);
 
     // Build report history from consolidation runs
     const runs = await db.consolidationRun.findMany({

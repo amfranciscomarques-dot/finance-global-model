@@ -8,6 +8,32 @@ Forward-looking work (roadmap, open findings, design docs) lives in
 
 ---
 
+## 2026-08-28 — Tech Debt Resolution & API Route Validation Hardening (TD-01 & TD-07)
+
+Completed remaining technical debt resolution items from [`TECH_DEBT.md`](TECH_DEBT.md). 364 tests green across 42 test files; 0 TypeScript errors; Next.js 16 production build (`next build`) passing with 42 routes.
+
+- **Route input validation audit & hardening (TD-01 / LOW.4)**:
+  - Hardened all `src/app/api/` endpoints with strict `YYYY-MM` month bounds validation via `parsePeriodParam` and `PERIOD_REGEX` (`/^\d{4}-(0[1-9]|1[0-2])$/`), returning `400 Bad Request` on malformed/invalid period strings:
+    - `src/app/api/compliance/route.ts`
+    - `src/app/api/workflow/route.ts`
+    - `src/app/api/budget/route.ts` & `src/app/api/budget/variance/route.ts`
+    - `src/app/api/kpis/route.ts` (validated `scenarioType` enum values: `base | optimistic | pessimistic`)
+    - `src/app/api/trends/route.ts` (validated all comma-separated periods against `PERIOD_REGEX` and capped period array length to 1..36)
+    - `src/app/api/trial-balances/route.ts` (validated period, clamped `limit` to 1..5000 and non-negative `offset`)
+    - `src/app/api/journal-entries/route.ts` (validated period, clamped `limit` to 1..500)
+    - `src/app/api/ic-transactions/route.ts` (validated period, clamped `limit` to 1..1000)
+    - `src/app/api/ic-transactions/eliminate/route.ts` (tightened `period` regex in `eliminateSchema`)
+    - `src/app/api/exchange-rates/route.ts` (clamped `limit` to 1..1000, validated `rateDate` `YYYY-MM-DD` format)
+    - `src/app/api/reports/route.ts` (clamped `limit` to 1..100, tightened period format in `generateReportSchema`)
+    - `src/app/api/consolidation/route.ts` & `src/app/api/consolidation/projection/route.ts` & `src/app/api/scenarios/run/route.ts` (tightened period format)
+    - `src/app/api/export/excel/route.ts` & `src/app/api/export/pdf/route.ts` (tightened period regex)
+- **IFRS 15 Contract-Level Roll-forward Schedule (TD-07)**:
+  - Implemented `rollforwardContractRevenue` in `src/lib/finance/revenue-recognition.ts` to compute periodic Contract Asset (unbilled revenue) vs Contract Liability (deferred revenue) positions under IFRS 15 §105–109 against customer billing schedules.
+  - Added unit test suite in `src/lib/finance/revenue-recognition.test.ts` verifying deferred revenue recognition and delivery-before-billing schedules.
+- **Automated Validation & Smoke Test Suite**:
+  - Added `src/app/api/validation.test.ts` exercising 400 Bad Request error paths on invalid inputs across compliance, workflow, budget, KPIs, trends, trial balances, journal entries, IC transactions, reports, and Excel/PDF exports.
+  - Expanded `src/app/api/smoke.test.ts` to cover 25 GET API endpoints for non-500 response health.
+
 ## 2026-07-21 — Phase 2: IFRS 15 revenue recognition + transfer-pricing documentation
 
 International extensions program Phase 2 from [`plan_EN.md`](plan_EN.md) §5.3.
