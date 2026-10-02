@@ -5,19 +5,17 @@ export default defineConfig({
   // Node-only tests don't touch CSS; skip the project's Tailwind PostCSS config.
   css: { postcss: { plugins: [] } },
   resolve: {
-    // Mirror the "@/*" -> "src/*" alias from tsconfig.json (avoids the
-    // ESM-only vite-tsconfig-paths plugin under a CommonJS config).
+    // Mirror the "@/*" -> "src/*" alias from tsconfig.json.
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
   test: {
     environment: 'node',
-    // setup-db copies the seeded SQLite file to an isolated test DB and points
-    // DATABASE_URL at it BEFORE any module imports the Prisma client singleton.
+    globalSetup: ['./src/test/global-setup.ts'],
+    // Copy a migrated temporary schema BEFORE importing the Prisma singleton.
     setupFiles: ['./src/test/setup-db.ts'],
-    // The engine tests share one isolated DB and mutate it (eliminations); keep
-    // them serial so runs stay deterministic.
+    // Keep resource use predictable; each file has its own isolated database.
     fileParallelism: false,
     testTimeout: 30_000,
     include: ['src/**/*.{test,spec}.ts'],

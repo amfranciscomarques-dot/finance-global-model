@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     if (!parsedPeriod.ok) {
       return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
     }
-    const { period, periodDate } = parsedPeriod;
+    const { periodDate } = parsedPeriod;
     const entityCode = searchParams.get('entityCode');
 
     // Build entity filter

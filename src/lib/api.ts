@@ -241,7 +241,7 @@ export async function createCOAAccount(data: Partial<COAAccount>): Promise<COAAc
 // SEED
 // ============================================================
 export async function seedDatabase(): Promise<ActionResult> {
-  return fetchAPI<ActionResult>('/seed', { method: 'POST' });
+  return loadPack('template', true);
 }
 
 // ============================================================

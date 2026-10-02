@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { auditFromRequest } from '@/lib/audit/log';
 import { z } from 'zod';
+import { isCalendarDate } from '@/lib/period';
 
 const exchangeRateCreateSchema = z.object({
   currency: z.string().length(3),
-  rateDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'rateDate must be in YYYY-MM-DD format'),
+  rateDate: z.string().refine(isCalendarDate, 'rateDate must be a valid YYYY-MM-DD date'),
   rateType: z.enum(['closing', 'average', 'historical']).default('closing'),
   rate: z.number().positive(),
   source: z.string().default('ECB'),
@@ -16,8 +17,16 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const currency = searchParams.get('currency') || '';
     const rateType = searchParams.get('rateType') || '';
-    const dateFrom = searchParams.get('dateFrom') || '';
-    const dateTo = searchParams.get('dateTo') || '';
+    const dateFrom = searchParams.get('dateFrom');
+    const dateTo = searchParams.get('dateTo');
+    for (const [name, value] of [['dateFrom', dateFrom], ['dateTo', dateTo]]) {
+      if (value !== null && !isCalendarDate(value)) {
+        return NextResponse.json({ error: `${name} must be a valid YYYY-MM-DD date` }, { status: 400 });
+      }
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return NextResponse.json({ error: 'dateFrom must be on or before dateTo' }, { status: 400 });
+    }
     const parsedLimit = parseInt(searchParams.get('limit') || '100', 10);
     const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 100, 1), 1000);
 
@@ -89,6 +98,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ rate }, { status: 201 });
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Validation failed', details: error.issues },

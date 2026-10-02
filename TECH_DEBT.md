@@ -2,10 +2,10 @@
 
 Register of **known issues we have consciously deferred**, plus audit coverage
 gaps and the load-bearing invariants that keep the deferred items safe. None of
-these blocks the current single-tenant, single-snapshot, all-EUR demo; each is
+these blocks the current single-tenant demo; each is
 recorded here so the decision (and its trigger) is explicit rather than lost.
 
-Scheduling lives in [`PLAN.md`](PLAN.md); shipped fixes live in
+Scheduling lives in [plan_EN.md](plan_EN.md) / [plan_PT.md](plan_PT.md); shipped fixes live in
 [`CHANGELOG.md`](CHANGELOG.md). Most entries below originate from the 4-agent
 high-effort code audit completed 2026-06-22 (orchestrator: claude-sonnet-4-6;
 coverage: `src/lib/finance/`, `consolidation-engine.ts`, `src/lib/tax/`, 35 route
@@ -14,34 +14,6 @@ handlers, `prisma/schema.prisma`).
 ---
 
 ## Deferred issues
-
-### TD-01 — Route input validation (LOW.4) ✅ 2026-08-28
-
-**Where:** all route handlers under `src/app/api/`. **Effort:** Easy. **Risk:** Low.
-
-Fully resolved across all API routes:
-- Strict `YYYY-MM` month bounds validation via `parsePeriodParam` and `PERIOD_REGEX` (`/^\d{4}-(0[1-9]|1[0-2])$/`) returning `400 Bad Request` with structured error messages across `/api/compliance`, `/api/workflow`, `/api/budget`, `/api/budget/variance`, `/api/trends`, `/api/trial-balances`, `/api/journal-entries`, `/api/ic-transactions`, `/api/ic-transactions/eliminate`, `/api/reports`, `/api/consolidation`, `/api/consolidation/projection`, `/api/scenarios/run`, `/api/export/excel`, and `/api/export/pdf`.
-- Clamped upper bounds on pagination/query limits across trial balances (1..5000), journal entries (1..500), IC transactions (1..1000), exchange rates (1..1000), trends (1..36 periods), and reports (1..100).
-- Enum validation on scenario types (`base | optimistic | pessimistic`) across `/api/kpis` and related routes.
-- Full automated test coverage via `src/app/api/validation.test.ts` and `src/app/api/smoke.test.ts` verifying 400 rejection on malformed inputs and non-500 health.
-
----
-
-### TD-03 — Interest rounding drift over long horizons (LOW.3)
-
-**Where:** `src/lib/finance/project.ts:199`, simple-interest branch.
-**Effort:** Trivial. **Risk:** Low (latent).
-
-`interestMag = a.interestRate * openingDebt` is never passed through `round2`.
-Over ~120 monthly periods the unrounded accumulation can breach
-`DEFAULT_BALANCE_TOLERANCE_EUR = 1.0`. Harmless at the current ≤5-year horizon.
-
-**Fix:** wrap the simple-interest accrual in `round2`, matching the sweep path.
-
-**Trigger:** extending the projection horizon past 5 years, or enabling the
-balance-check assertion on projected sheets. (BUG-11 + S2-02.)
-
----
 
 ### TD-04 — FX deferred polish (from MEDIUM.1) ✅ 2026-07-21
 
@@ -108,6 +80,12 @@ strings with `400 Bad Request`. Pagination and batch limits are clamped to safe
 maximums across all query endpoints. Covered by `src/app/api/validation.test.ts`
 and `src/app/api/smoke.test.ts`. See `CHANGELOG.md` (2026-08-28).
 
+Follow-up fixes on 2026-10-02 cover import/new-group month bounds, explicit
+positive FX rates, empty trial-balance period filters, and real calendar dates
+on FX writes/filters. Import and validation tests cover these regressions.
+Malformed JSON returns 400 on the affected write endpoints. This is not a
+guarantee that every remaining query/body field has exhaustive validation.
+
 ### TD-02 — Forecast anchor without IC elimination (BACKLOG-COGS-MARGIN) ✅ 2026-07-21
 
 Fixed in `src/app/api/forecast/route.ts`: the forecast now anchors on the
@@ -161,5 +139,5 @@ Areas the code audit did **not** cover — not known-bad, just unverified:
 | INV-IRC-ACTUALS — Stored IRC authoritative for actuals                   | Intact. The former BUG-05 gap was forecast-only (`computeTaxForProjections`).         |
 | INV-CTA-OCI — CTA in OCI, not P&L                                        | Intact. Stress-confirmed (S2-10).                                                     |
 | INV-SUBTOTALS-RECOMPUTED — double-derive safe; costs stored negative     | Intact. BUG-03/06 were bugs *against* the convention; the convention itself is sound. |
-| INV-SINGLE-TENANT — no login; `ADMIN_TOKEN` gates destructive routes     | Intact. Underpins TD-05 being deferred.                                               |
-| INV-ALL-EUR-DEMO — demo all-EUR; CTA/FX exercised in tests + README only | Intact. Golden tests pass. Underpins TD-04 being deferred.                            |
+| INV-SINGLE-TENANT — one shared dataset; sessions/roles or `ADMIN_TOKEN` gate protected mutations     | Intact. Underpins TD-05 being deferred.                                               |
+| INV-FX-CONVENTION — ECB rates; multi-currency demo cash translated to EUR | Intact. Golden tests pass. Underpins TD-04 being deferred.                            |

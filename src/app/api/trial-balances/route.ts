@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { z } from 'zod';
-import { parsePeriodParam } from '@/lib/period';
+import { parsePeriodParam, PERIOD_REGEX } from '@/lib/period';
 
 const trialBalanceCreateSchema = z.object({
   entityId: z.string().min(1),
-  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must be in YYYY-MM format'),
+  period: z.string().regex(PERIOD_REGEX, 'Period must be in YYYY-MM format'),
   periodType: z.enum(['actual', 'budget', 'forecast']).default('actual'),
   groupCOACode: z.string().min(1),
   amountLocal: z.number(),
   amountEUR: z.number(),
   currency: z.string().length(3),
-  exchangeRateUsed: z.number().optional().nullable(),
+  exchangeRateUsed: z.number().positive().optional().nullable(),
   sourceSystem: z.string().default('manual'),
   isIntercompany: z.boolean().default(false),
   icPartnerEntityId: z.string().optional().nullable(),
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = {};
 
     if (entityId) where.entityId = entityId;
-    if (rawPeriod) {
+    if (rawPeriod !== null) {
       const parsedPeriod = parsePeriodParam(rawPeriod);
       if (!parsedPeriod.ok) {
         return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
         amountLocal: validated.amountLocal,
         amountEUR: validated.amountEUR,
         currency: validated.currency,
-        exchangeRateUsed: validated.exchangeRateUsed || null,
+        exchangeRateUsed: validated.exchangeRateUsed ?? null,
         sourceSystem: validated.sourceSystem,
         isIntercompany: validated.isIntercompany,
         icPartnerEntityId: validated.icPartnerEntityId || null,
@@ -113,6 +113,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ trialBalance }, { status: 201 });
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Validation failed', details: error.issues },

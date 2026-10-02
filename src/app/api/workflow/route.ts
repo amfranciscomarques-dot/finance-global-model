@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     if (!parsedPeriod.ok) {
       return NextResponse.json({ error: parsedPeriod.error }, { status: 400 });
     }
-    const { period, periodDate } = parsedPeriod;
+    const { periodDate } = parsedPeriod;
 
     const nextMonth = new Date(periodDate.getFullYear(), periodDate.getMonth() + 1, 1);
 

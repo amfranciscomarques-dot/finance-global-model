@@ -4,9 +4,41 @@ Record of the code-review passes and correctness fixes for finance-global-model,
 newest first. This consolidates the former `CODE_REVIEW.md`, `CODE_REVIEW_PLAN.md`,
 the resolved items from the action plan, and the completed tax-drift work.
 Forward-looking work (roadmap, open findings, design docs) lives in
-[`PLAN.md`](PLAN.md).
+[`plan_EN.md`](plan_EN.md).
 
 ---
+
+## 2026-10-02 — Reproducible setup, revenue corrections and dependency maintenance
+
+- Added `.env.example`, documented locked installation and database setup, and
+  made the Windows launcher apply migrations on every launch. Tests now migrate
+  a temporary schema and give each file an independent database, with automatic
+  cleanup. Added a `typecheck` script and CI for lint, types, tests and builds.
+- Fixed the command palette's demo-seeding client to use `POST /api/packs`
+  instead of the removed `/api/seed` route.
+- Shared strict period validation now covers imports and new groups before any
+  writes/reset. Empty trial-balance period filters, impossible FX calendar dates,
+  reversed date ranges, nonpositive explicit rates and malformed JSON on the
+  affected writes return 400.
+- Revenue true-up allocation preserves residual cents, period filters exclude
+  corrections from other months, and scheduling rejects invalid/reversed
+  periods. Full schedules with nonzero corrections require `trueUpPeriod`;
+  `rollforwardContractRevenue` accepts it as a third options argument so those
+  corrections enter the asset/liability schedule.
+- Updated Next.js to 16.3.8, its ESLint preset, Vitest to 4.1.11 and Sharp to
+  0.35.5. Pinned Prisma CLI/client together at 6.12.0, the compatible version
+  selected by npm's advisory fixes. Removed unused editor/highlighter/alias
+  packages. Replaced SheetJS with `write-excel-file` for Excel exports, preserving
+  worksheets, column widths and numeric values; exports use shared cent rounding
+  and format negative currency values in red. Workbook regression tests compare
+  every statement value with the consolidation report model.
+- Removed stale resolved items from the deferred debt list, corrected broken
+  roadmap links and documented revenue scheduling and remaining limitations.
+- Validation: 393 tests pass across 44 files; strict TypeScript and the production
+  build pass; lint has zero errors and 25 existing React effect warnings. A clean
+  `npm ci` reports zero advisories. Local production smoke checks pass for the
+  home page, role guard, demo loading, login, date validation, KPIs and Excel
+  downloads. The PowerShell launcher was reviewed but not executed on Linux.
 
 ## 2026-08-28 — Tech Debt Resolution & API Route Validation Hardening (TD-01 & TD-07)
 
@@ -184,7 +216,7 @@ because they grew over time.
 
 ## 2026-07-20 — Phase 0: Foundations (international program)
 
-First phase of the international extensions program ([`UNIFIED-PLAN.md`](UNIFIED-PLAN.md)
+First phase of the international extensions program ([`plan_EN.md`](plan_EN.md)
 §5.1): the shared infrastructure the VAT, IFRS 15, GDPR/SoD and customs
 modules build on. Additive only — golden values and seeded data unchanged.
 
@@ -228,7 +260,7 @@ Full verification gate re-run green and documentation brought current.
 
 - **Gate:** `npx tsc --noEmit` clean · `npm test` = 277 passed (34 files) · `npm run build` OK (TypeScript enforced) · `npx eslint .` = 0 errors.
 - **Lint cleanup:** removed four genuinely-unused imports (`deriveBalanceSheet`/`deriveIncomeStatement` in `eliminations.test.ts`, `createFlatRateProvider` in `nol.test.ts`, `type CostKey` in `operations-view.tsx`). ESLint now reports only the 25 tracked React-Compiler `set-state-in-effect` warnings (runtime-safe).
-- **Docs:** added [`TECH_DEBT.md`](TECH_DEBT.md) as the known-issues register; rewrote [`PLAN.md`](PLAN.md) as a lean prioritised list of the milestone-gated follow-ups; refreshed the README "Known limitations" section and the lint/test counts.
+- **Docs:** added [`TECH_DEBT.md`](TECH_DEBT.md) as the known-issues register; rewrote [`plan_EN.md`](plan_EN.md) as a lean prioritised list of the milestone-gated follow-ups; refreshed the README "Known limitations" section and the lint/test counts.
 
 ---
 
@@ -865,7 +897,7 @@ computed in passing.
 
 Remediation of the Tax Divergence / Correctness Report (engine stored IRC vs. the
 standalone tax module). Findings are cross-referenced as D1–D7, R1, L1; the full
-open plan is in [`PLAN.md`](PLAN.md). Done so far:
+open plan is in [`plan_EN.md`](plan_EN.md). Done so far:
 
 - **A1 / R1 — compliance route migrated off hand-rolled COA classification.**
   `src/app/api/compliance/route.ts` now calls `buildStatements(...)` for the
@@ -884,7 +916,7 @@ open plan is in [`PLAN.md`](PLAN.md). Done so far:
 
 The design decision behind workstream B (*reconcile, don't replace* — stored IRC
 on actuals stays authoritative; forecast override is an opt-in flag, default off)
-is recorded in [`PLAN.md`](PLAN.md). *(Engine wiring B1–B4 was completed later the
+is recorded in [`plan_EN.md`](plan_EN.md). *(Engine wiring B1–B4 was completed later the
 same day — see the top entry of this file.)*
 
 ### PLAN P3 — browser smoke of all 18 views

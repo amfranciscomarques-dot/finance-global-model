@@ -167,6 +167,41 @@ describe('recognizeRevenue — point-in-time (FOB)', () => {
 });
 
 describe('variable consideration — rebate constraint + true-up', () => {
+  const fractionalContract: RevenueContract = {
+    code: 'C-CENTS',
+    transactionPrice: 3,
+    currency: 'EUR',
+    performanceObligations: ['O1', 'O2', 'O3'].map((code) => ob({
+      code, standaloneSellingPrice: 1, recognitionPattern: 'point-in-time', deliveryPeriod: '2024-03',
+    })),
+    variableConsideration: { estimatedAmount: 0, constraintFactor: 1, actualAmount: 0.01 },
+  };
+
+  it.each([0.01, -0.01])('preserves a %s true-up across three obligations', (actualAmount) => {
+    const contract = {
+      ...fractionalContract,
+      variableConsideration: { ...fractionalContract.variableConsideration!, actualAmount },
+    };
+    const { events, summary } = recognizeContractRevenue(contract, { trueUpPeriod: '2024-12' });
+    expect(round2(events.filter((e) => e.source === 'true-up').reduce((s, e) => s + e.amount, 0))).toBe(actualAmount);
+    expect(summary.totalRecognized).toBe(round2(3 + actualAmount));
+  });
+
+  it('emits the true-up only in its own period when filtering a contract', () => {
+    const options = { period: '2024-03', trueUpPeriod: '2024-12' };
+    const { events, summary } = recognizeContractRevenue(fractionalContract, options);
+    expect(events.every((e) => e.period === options.period)).toBe(true);
+    expect(summary.totalRecognized).toBe(3);
+    expect(recognizeContractRevenue(fractionalContract, { ...options, period: '2024-12' }).summary.totalRecognized).toBe(0.01);
+  });
+
+  it('requires a dated true-up for a full schedule instead of dropping it from the roll-forward', () => {
+    expect(() => recognizeContractRevenue(fractionalContract)).toThrow(/trueUpPeriod/);
+    const result = rollforwardContractRevenue(fractionalContract, [{ period: '2024-12', amount: 3.01 }], { trueUpPeriod: '2024-12' });
+    expect(result.totalRecognized).toBe(3.01);
+    expect(result.closingNetPosition).toBe(0);
+  });
+
   it('constrains the rebate estimate at inception', () => {
     const result = estimateVariableConsideration({ estimatedAmount: -12_000, constraintFactor: 0.8 });
     expect(result.constrainedEstimate).toBe(-9_600);
@@ -227,6 +262,29 @@ describe('variable consideration — rebate constraint + true-up', () => {
     expect(trueUpTotal).toBe(4_500);
 
     expect(summary.totalRecognized).toBe(112_000);
+  });
+});
+
+describe('revenue period validation', () => {
+  const allocated: AllocatedObligation = {
+    ...ob({ code: 'O1', startPeriod: '2024-01', endPeriod: '2024-12' }), allocatedPrice: 120,
+  };
+
+  it.each(['2024-00', '2024-13', '2024-1', '2024-01-extra', 'banana'])('rejects %s before scheduling revenue', (period) => {
+    expect(() => recognizeRevenue({ ...allocated, startPeriod: period }, 'EUR', 'C-1')).toThrow(/Invalid period/);
+    expect(() => recognizeRevenue({ ...allocated, recognitionPattern: 'point-in-time', deliveryPeriod: period }, 'EUR', 'C-1')).toThrow(/Invalid period/);
+    expect(() => recognizeRevenue(allocated, 'EUR', 'C-1', { period })).toThrow(/Invalid period/);
+  });
+
+  it('handles a reversed range consistently with and without a period filter', () => {
+    const reversed = { ...allocated, startPeriod: '2024-12', endPeriod: '2024-01' };
+    expect(() => recognizeRevenue(reversed, 'EUR', 'C-1')).toThrow(/endPeriod/);
+    expect(() => recognizeRevenue(reversed, 'EUR', 'C-1', { period: '2024-06' })).toThrow(/endPeriod/);
+  });
+
+  it('rejects malformed billing periods rather than silently excluding them', () => {
+    const contract: RevenueContract = { code: 'C-1', currency: 'EUR', transactionPrice: 120, performanceObligations: [allocated] };
+    expect(() => rollforwardContractRevenue(contract, [{ period: '2024-13', amount: 120 }])).toThrow(/Invalid period/);
   });
 });
 
@@ -345,4 +403,3 @@ describe('rollforwardContractRevenue — Contract Asset / Contract Liability tra
     expect(pApr.netPosition).toBe(0);
   });
 });
-

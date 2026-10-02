@@ -13,6 +13,13 @@
  */
 export const PERIOD_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+/** Reject calendar rollovers such as February 30, not just malformed strings. */
+export function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export type ParsedPeriod =
   | { ok: true; period: string; periodDate: Date }
   | { ok: false; error: string };

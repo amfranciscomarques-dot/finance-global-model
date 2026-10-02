@@ -3,15 +3,16 @@ import { db } from '@/lib/db';
 import { z } from 'zod';
 import { convertToEUR, getExchangeRate } from '@/lib/finance';
 import { auditFromRequest } from '@/lib/audit/log';
+import { PERIOD_REGEX } from '@/lib/period';
 
 const importRecordSchema = z.object({
   entityCode: z.string().min(1),
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'period must be YYYY-MM'),
+  period: z.string().regex(PERIOD_REGEX, 'period must be YYYY-MM with a valid month'),
   groupCOACode: z.string().min(1),
   amountLocal: z.number(),
   currency: z.string().min(1),
   amountEUR: z.number().optional(),
-  exchangeRateUsed: z.number().optional(),
+  exchangeRateUsed: z.number().positive().optional(),
   sourceSystem: z.string().default('manual'),
   isIntercompany: z.boolean().default(false),
   icPartnerEntityId: z.string().optional(),
@@ -157,6 +158,9 @@ export async function POST(request: NextRequest) {
       historyEntry,
     }, { status: imported > 0 ? 201 : 400 });
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Validation failed', details: error.issues },

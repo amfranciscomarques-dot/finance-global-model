@@ -1,27 +1,11 @@
-import { copyFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { copyFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { inject } from 'vitest';
 
-// ============================================================
-// Test DB isolation.
-//
-// Runs (via vitest `setupFiles`) BEFORE any test module imports the Prisma
-// client singleton from "@/lib/db". We copy the already-seeded dev database to
-// an isolated file and point DATABASE_URL at it, so engine tests can wipe and
-// re-seed freely without touching db/custom.db.
-//
-// Paths mirror the dev convention in .env (`file:../db/<name>` is resolved by
-// Prisma relative to the prisma/ schema directory → project-root db/).
-// ============================================================
-
-const SOURCE_DB = 'db/custom.db';
-const TEST_DB = 'db/test.db';
-
-if (!existsSync(SOURCE_DB)) {
-  throw new Error(
-    `Seeded database ${SOURCE_DB} not found. Run the app once (npm run db:push) and POST /api/packs {"packId":"template","reset":true} before running tests.`,
-  );
-}
-
-// Fresh copy each run gives a known schema; the test suite re-seeds the data.
-copyFileSync(SOURCE_DB, TEST_DB);
-
-process.env.DATABASE_URL = `file:../${TEST_DB}`;
+// Each test file gets an independent schema before importing the Prisma
+// singleton. Integration suites seed their own fixtures; pure tests need none.
+const template = inject('databaseTemplate');
+const database = join(dirname(template), `${randomUUID()}.db`);
+copyFileSync(template, database);
+process.env.DATABASE_URL = `file:${database.replaceAll('\\', '/')}`;

@@ -28,11 +28,21 @@ All figures below are the fictional **Meridian Group** demo, computed live by th
 
 ## Quick start
 
+Use Node.js 22.12 or newer and npm. From a fresh clone:
+
 ```bash
-npm install
+cp .env.example .env
+npm ci
+npm run db:generate      # generate the Prisma client
+mkdir -p db
 npm run db:deploy        # apply migrations → SQLite schema (db/custom.db)
-npm run dev              # http://localhost:3000
+npm run dev             # http://localhost:3000
 ```
+
+On Windows, `launch.bat` (or `./launch.ps1`) copies `.env.example` on first
+launch, installs locked dependencies, generates the client, and applies pending
+migrations. Set `DATABASE_URL` in `.env` to use a different SQLite file; relative
+paths are resolved from `prisma/`.
 
 The schema is migration-managed (`prisma/migrations/`, baselined as `0_init`).
 Use `npm run db:deploy` on a fresh clone; `npm run db:migrate` when you change
@@ -41,17 +51,35 @@ not record a migration.
 
 Load the demo company (Meridian Group, a small fictional multinational):
 
+Choose **Meridian Group** on the initial group screen, use the command palette's
+**Seed demo data** action, or call the API below. `reset: true` replaces the
+current dataset. If auth is enabled, sign in as an approver or supply the
+configured `x-admin-token` header.
+
 ```bash
 curl -X POST "http://localhost:3000/api/packs" \
   -H "Content-Type: application/json" \
   -d '{"packId": "template", "reset": true}'
 ```
 
-Run the test suite (golden-value reconciliation of the demo pack):
+Run the checks:
 
 ```bash
 npm test
+npm run typecheck
+npm run lint
+npm run build
 ```
+
+Tests apply committed migrations to a temporary SQLite template and copy a
+separate database for each test file. Integration suites seed their own fixtures;
+no running app, `.env`, or development database is required. Temporary databases
+are removed after the run. CI runs the same checks on Node.js 24.
+
+For production, set `AUTH_SECRET`, apply migrations, then run `npm run build`
+and `npm start`. Google Fonts are fetched during the build, so it needs network
+access. If installation tries to compile Sharp against an incompatible system
+libvips, use `SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm ci` to select its prebuilt binary.
 
 All demo numbers are invented. Each entity's balance sheet reconciles to the
 cent and the group totals tie to the standalone entities after intercompany
@@ -232,23 +260,23 @@ centralise where identity is established.
 
 ## Known limitations & follow-ups
 
-The TOP/MEDIUM/LOW tiers and the full P1→P3 code-audit backlog are **closed** —
-see [`CHANGELOG.md`](CHANGELOG.md). What remains is optional, milestone-gated
-follow-up work: the prioritised schedule lives in [`PLAN.md`](PLAN.md) and the
-detailed known-issue register (with the trigger that should reopen each) in
-[`TECH_DEBT.md`](TECH_DEBT.md). In brief:
+See [`TECH_DEBT.md`](TECH_DEBT.md) for remaining issues and
+[`CHANGELOG.md`](CHANGELOG.md) for shipped fixes. The international extension
+plans are available in [English](plan_EN.md) and [Português](plan_PT.md).
 
-- **Route input validation** — a small defensive pass on the remaining unguarded
-  query/body params (the KPI/variance/budget routes are already hardened).
-- **Forecast anchor IC elimination** — anchor multi-entity forecasts on the
-  consolidated result rather than a raw trial-balance sum (waits on the
-  multi-entity forecast milestone).
-- **FX deferred polish** — per-tranche historical equity rates, CTA recycling on
-  disposal (IAS 21 §48), and period-weighted averages once monthly FX data lands.
+- **FX** — CTA recycling on disposal and transaction-weighted average rates
+  require disposal/transaction data that the model does not yet store.
 - **Multi-tenancy** — a `tenantId` on every table + query scoping; the natural
   next step if the app serves multiple groups.
+- **VAT** — VIES verification is stubbed, B2C distance-selling/OSS is simplified,
+  and the fallback VAT rule rows are not seeded as a versioned database RuleSet.
+- **Revenue recognition** — an independent pure module; its schedules are not
+  posted automatically to trial balances. Full schedules with a nonzero
+  variable-consideration correction require a valid `trueUpPeriod`. Pass it as
+  the third argument to `rollforwardContractRevenue` too; corrections then
+  appear in the contract asset/liability schedule. See the
+  [module notes](docs/study-notes/ifrs15-tp.md).
 
-The codebase typechecks cleanly under `strict`, `next build` enforces TypeScript,
-and all 277 tests pass. ESLint runs at **0 errors**; 25 React-Compiler-readiness
-`set-state-in-effect` warnings in view components are runtime-safe and tracked for
-a follow-up sweep.
+TypeScript runs in strict mode and production builds enforce its checks. ESLint
+still reports existing React effect warnings; these remain visible for a future
+component review. Run `npm audit` for the current dependency advisory status.
