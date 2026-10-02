@@ -20,6 +20,7 @@
 
 import { randomUUID } from 'crypto';
 import { round2 } from './money';
+import { PERIOD_REGEX } from '@/lib/period';
 
 export type RecognitionPattern = 'over-time' | 'point-in-time';
 
@@ -98,21 +99,15 @@ export interface RecognizedContract {
 // ------------------------------------------------------------
 
 function parsePeriod(period: string): { year: number; month: number } {
-  const [year, month] = period.split('-').map((p) => parseInt(p, 10));
-  if (!year || !month || month < 1 || month > 12) {
+  if (!PERIOD_REGEX.test(period)) {
     throw new Error(`Invalid period '${period}', expected YYYY-MM`);
   }
+  const [year, month] = period.split('-').map(Number);
   return { year, month };
 }
 
 function periodKey(year: number, month: number): string {
-  return `${year}-${String(month).padStart(2, '0')}`;
-}
-
-function nextPeriod(period: string): string {
-  const { year, month } = parsePeriod(period);
-  if (month === 12) return periodKey(year + 1, 1);
-  return periodKey(year, month + 1);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 }
 
 function periodCompare(a: string, b: string): number {
@@ -120,11 +115,11 @@ function periodCompare(a: string, b: string): number {
 }
 
 function countMonths(startPeriod: string, endPeriod: string): number {
-  let count = 0;
-  let current = startPeriod;
-  while (periodCompare(current, endPeriod) <= 0) {
-    count++;
-    current = nextPeriod(current);
+  const start = parsePeriod(startPeriod);
+  const end = parsePeriod(endPeriod);
+  const count = (end.year - start.year) * 12 + end.month - start.month + 1;
+  if (count <= 0) {
+    throw new Error('endPeriod must be on or after startPeriod');
   }
   return count;
 }
@@ -182,34 +177,32 @@ export function allocateTransactionPrice(
   const obligations = contract.performanceObligations;
   if (obligations.length === 0) return [];
 
-  const totalSSP = round2(obligations.reduce((sum, ob) => sum + ob.standaloneSellingPrice, 0));
+  const amounts = allocateAmounts(contract.transactionPrice, obligations.map((ob) => ob.standaloneSellingPrice));
+  return obligations.map((ob, i) => ({ ...ob, allocatedPrice: amounts[i] }));
+}
 
-  if (totalSSP === 0) {
+// Shared cent-preserving allocation for the initial price and later true-ups.
+function allocateAmounts(amount: number, weights: number[]): number[] {
+  const totalWeight = round2(weights.reduce((sum, weight) => sum + weight, 0));
+
+  if (totalWeight === 0) {
     // Degenerate contract: no SSP to allocate against. Spread equally so the
     // caller still gets a closed allocation.
-    const equal = round2(contract.transactionPrice / obligations.length);
-    const residual = round2(contract.transactionPrice - equal * (obligations.length - 1));
-    return obligations.map((ob, i) => ({ ...ob, allocatedPrice: i === obligations.length - 1 ? residual : equal }));
+    const equal = round2(amount / weights.length);
+    const residual = round2(amount - equal * (weights.length - 1));
+    return weights.map((_, i) => i === weights.length - 1 ? residual : equal);
   }
 
-  const allocated = obligations.map((ob) => ({
-    ...ob,
-    allocatedPrice: round2((ob.standaloneSellingPrice / totalSSP) * contract.transactionPrice),
-  }));
+  const allocated = weights.map((weight) => round2((weight / totalWeight) * amount));
 
-  const sumAllocated = round2(allocated.reduce((sum, ob) => sum + ob.allocatedPrice, 0));
-  const residual = round2(contract.transactionPrice - sumAllocated);
+  const sumAllocated = round2(allocated.reduce((sum, share) => sum + share, 0));
+  const residual = round2(amount - sumAllocated);
 
   if (residual !== 0) {
     // Residual single-cent (or larger) goes to the largest SSP obligation. This
     // preserves Σ = transaction price and is deterministic.
-    const largestIndex = allocated
-      .map((ob, i) => ({ i, ssp: ob.standaloneSellingPrice }))
-      .sort((a, b) => b.ssp - a.ssp || a.i - b.i)[0].i;
-    allocated[largestIndex] = {
-      ...allocated[largestIndex],
-      allocatedPrice: round2(allocated[largestIndex].allocatedPrice + residual),
-    };
+    const largestIndex = weights.reduce((largest, weight, i) => weight > weights[largest] ? i : largest, 0);
+    allocated[largestIndex] = round2(allocated[largestIndex] + residual);
   }
 
   return allocated;
@@ -234,10 +227,12 @@ export function recognizeRevenue(
 ): RecognitionEvent[] {
   const source = options.source ?? 'allocation';
   const ob = allocatedObligation;
+  if (options.period !== undefined) parsePeriod(options.period);
 
   if (ob.recognitionPattern === 'point-in-time') {
     const period = ob.deliveryPeriod;
     if (!period) return [];
+    parsePeriod(period);
     if (options.period && period !== options.period) return [];
     return [makeEvent(contractCode, ob.code, period, ob.allocatedPrice, currency, source)];
   }
@@ -246,27 +241,24 @@ export function recognizeRevenue(
   const startPeriod = ob.startPeriod;
   const endPeriod = ob.endPeriod;
   if (!startPeriod || !endPeriod) return [];
+  const months = countMonths(startPeriod, endPeriod);
+  const monthly = round2(ob.allocatedPrice / months);
   if (options.period) {
     if (periodCompare(options.period, startPeriod) < 0 || periodCompare(options.period, endPeriod) > 0) return [];
-    const monthly = round2(ob.allocatedPrice / countMonths(startPeriod, endPeriod));
     // If the requested period is the last period, absorb the straight-line residual.
     const isLast = options.period === endPeriod;
-    const amount = isLast ? round2(ob.allocatedPrice - monthly * (countMonths(startPeriod, endPeriod) - 1)) : monthly;
+    const amount = isLast ? round2(ob.allocatedPrice - monthly * (months - 1)) : monthly;
     return [makeEvent(contractCode, ob.code, options.period, amount, currency, source)];
   }
 
-  const months = countMonths(startPeriod, endPeriod);
-  if (months <= 0) return [];
-  const monthly = round2(ob.allocatedPrice / months);
   const events: RecognitionEvent[] = [];
-  let current = startPeriod;
-  let i = 0;
-  while (periodCompare(current, endPeriod) <= 0) {
-    i++;
-    const isLast = i === months;
+  const start = parsePeriod(startPeriod);
+  for (let i = 0; i < months; i++) {
+    const monthIndex = start.year * 12 + start.month - 1 + i;
+    const current = periodKey(Math.floor(monthIndex / 12), monthIndex % 12 + 1);
+    const isLast = i === months - 1;
     const amount = isLast ? round2(ob.allocatedPrice - monthly * (months - 1)) : monthly;
     events.push(makeEvent(contractCode, ob.code, current, amount, currency, source));
-    current = nextPeriod(current);
   }
   return events;
 }
@@ -280,7 +272,8 @@ export interface RecognizeContractOptions {
   period?: string;
   /**
    * Period in which to recognize a true-up when actualAmount is known.
-   * Defaults to the supplied `period` or 'true-up' if not provided.
+   * Defaults to the supplied `period`. Required for a full schedule containing
+   * a nonzero true-up, so every event has a real accounting period.
    */
   trueUpPeriod?: string;
 }
@@ -289,6 +282,8 @@ export function recognizeContractRevenue(
   contract: RevenueContract,
   options: RecognizeContractOptions = {},
 ): RecognizedContract {
+  if (options.period !== undefined) parsePeriod(options.period);
+  if (options.trueUpPeriod !== undefined) parsePeriod(options.trueUpPeriod);
   const variable = contract.variableConsideration;
   const variableResult = variable ? estimateVariableConsideration(variable) : { constrainedEstimate: 0, trueUp: 0, recognizedAmount: 0 };
 
@@ -306,14 +301,18 @@ export function recognizeContractRevenue(
   // True-up: allocate the correction across obligations in proportion to their
   // allocated price, then recognize each slice in the true-up period.
   if (variableResult.trueUp !== 0) {
-    const trueUpPeriod = options.trueUpPeriod ?? options.period ?? 'true-up';
+    const trueUpPeriod = options.trueUpPeriod ?? options.period;
+    if (!trueUpPeriod) throw new Error('trueUpPeriod is required when recognizing a full contract with a true-up');
     const totalAllocated = round2(allocated.reduce((sum, ob) => sum + ob.allocatedPrice, 0));
-    if (totalAllocated === 0) {
-      events.push(makeEvent(contract.code, 'variable-consideration', trueUpPeriod, variableResult.trueUp, contract.currency, 'true-up'));
-    } else {
-      for (const ob of allocated) {
-        const share = round2((ob.allocatedPrice / totalAllocated) * variableResult.trueUp);
-        events.push(makeEvent(contract.code, ob.code, trueUpPeriod, share, contract.currency, 'true-up'));
+    // A period-close request must not emit corrections dated in other months.
+    if (!options.period || options.period === trueUpPeriod) {
+      if (totalAllocated === 0) {
+        events.push(makeEvent(contract.code, 'variable-consideration', trueUpPeriod, variableResult.trueUp, contract.currency, 'true-up'));
+      } else {
+        const shares = allocateAmounts(variableResult.trueUp, allocated.map((ob) => ob.allocatedPrice));
+        allocated.forEach((ob, i) => {
+          events.push(makeEvent(contract.code, ob.code, trueUpPeriod, shares[i], contract.currency, 'true-up'));
+        });
       }
     }
   }
@@ -369,16 +368,18 @@ export interface ContractRollforwardResult {
 export function rollforwardContractRevenue(
   contract: RevenueContract,
   billings: ContractBillingSchedule[] = [],
+  options: Pick<RecognizeContractOptions, 'trueUpPeriod'> = {},
 ): ContractRollforwardResult {
-  const recognizedContract = recognizeContractRevenue(contract);
+  for (const billing of billings) parsePeriod(billing.period);
+  const recognizedContract = recognizeContractRevenue(contract, options);
 
   // Collect all periods touched by recognition events or billing schedules
   const periodsSet = new Set<string>();
   for (const e of recognizedContract.events) {
-    if (/^\d{4}-\d{2}$/.test(e.period)) periodsSet.add(e.period);
+    periodsSet.add(e.period);
   }
   for (const b of billings) {
-    if (/^\d{4}-\d{2}$/.test(b.period)) periodsSet.add(b.period);
+    periodsSet.add(b.period);
   }
 
   const sortedPeriods = Array.from(periodsSet).sort();
@@ -434,4 +435,3 @@ export function rollforwardContractRevenue(
     closingNetPosition: round2(cumRecognized - cumBilled),
   };
 }
-

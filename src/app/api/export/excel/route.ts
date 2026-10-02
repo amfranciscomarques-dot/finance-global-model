@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import * as XLSX from 'xlsx';
+import writeExcelFile, { type SheetData } from 'write-excel-file/node';
+import { round2 } from '@/lib/finance/money';
 import {
   buildReportData,
   lineValue,
@@ -25,7 +26,7 @@ const exportQuerySchema = z.object({
 });
 
 function formatExcelNumber(value: number): number {
-  return Math.round(value * 100) / 100;
+  return round2(value);
 }
 
 /**
@@ -33,7 +34,13 @@ function formatExcelNumber(value: number): number {
  * Consolidated. Subtotal rows read the engine's pre-derived fields, so the sheet
  * ties to the engine and the balance sheet balances.
  */
-function buildStatementSheet(data: ReportData, kind: StatementKind, title: string): XLSX.WorkSheet {
+interface WorkbookSheet {
+  sheet: string;
+  data: SheetData;
+  columns: { width: number }[];
+}
+
+function buildStatementSheet(data: ReportData, kind: StatementKind, title: string, sheet: string): WorkbookSheet {
   const { entities, consolidated, eliminations } = data;
   const entityNames = entities.map((e) => `${e.entityCode} (${e.legalName})`);
 
@@ -55,18 +62,22 @@ function buildStatementSheet(data: ReportData, kind: StatementKind, title: strin
     rows.push(row);
   }
 
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [
-    { wch: 40 },
-    { wch: 4 },
-    ...entityNames.map(() => ({ wch: 18 })),
-    { wch: 16 },
-    { wch: 18 },
-  ];
-  return ws;
+  return {
+    sheet,
+    data: rows.map((row) => row.map((value, column) =>
+      column >= 2 && typeof value === 'number'
+        ? { value, type: Number, format: '#,##0.00;[Red]-#,##0.00' }
+        : value,
+    )),
+    columns: [
+      { width: 40 }, { width: 4 },
+      ...entityNames.map(() => ({ width: 18 })),
+      { width: 16 }, { width: 18 },
+    ],
+  };
 }
 
-function buildKpiSheet(data: ReportData): XLSX.WorkSheet {
+function buildKpiSheet(data: ReportData): WorkbookSheet {
   const { consolidated, kpis } = data;
   const revenue = kpis.totalRevenue;
   const netIncome = kpis.netIncome; // group share
@@ -92,23 +103,11 @@ function buildKpiSheet(data: ReportData): XLSX.WorkSheet {
     ['Free Cash Flow', formatExcelNumber(opCF + capex), '€'],
   ];
 
-  const ws = XLSX.utils.aoa_to_sheet(kpiRows);
-  ws['!cols'] = [{ wch: 30 }, { wch: 18 }, { wch: 8 }];
-  return ws;
-}
-
-/** Apply number formatting to currency columns. */
-function applyFormatting(ws: XLSX.WorkSheet): void {
-  if (!ws['!ref']) return;
-  const range = XLSX.utils.decode_range(ws['!ref']);
-  for (let R = range.s.r; R <= range.e.r; R++) {
-    for (let C = 2; C <= range.e.c; C++) {
-      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
-      if (cell && typeof cell.v === 'number') {
-        cell.z = cell.v > 0 ? '#,##0.00;[Red]-#,##0.00' : '#,##0.00';
-      }
-    }
-  }
+  return {
+    sheet: 'KPI Summary',
+    data: kpiRows,
+    columns: [{ width: 30 }, { width: 18 }, { width: 8 }],
+  };
 }
 
 /**
@@ -137,7 +136,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const wb = XLSX.utils.book_new();
+    const sheets: WorkbookSheet[] = [];
 
     // Info sheet
     const infoRows = [
@@ -161,31 +160,27 @@ export async function GET(request: NextRequest) {
         e.consolidationMethod,
       ]),
     ];
-    const infoWs = XLSX.utils.aoa_to_sheet(infoRows);
-    infoWs['!cols'] = [{ wch: 22 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 15 }];
-    XLSX.utils.book_append_sheet(wb, infoWs, 'Report Info');
+    sheets.push({
+      sheet: 'Report Info',
+      data: infoRows,
+      columns: [{ width: 22 }, { width: 30 }, { width: 12 }, { width: 12 }, { width: 15 }],
+    });
 
     const all = params.reportType === 'consolidated_all';
     if (all || params.reportType === 'income_statement') {
-      const ws = buildStatementSheet(data, 'is', 'CONSOLIDATED INCOME STATEMENT');
-      applyFormatting(ws);
-      XLSX.utils.book_append_sheet(wb, ws, 'Income Statement');
+      sheets.push(buildStatementSheet(data, 'is', 'CONSOLIDATED INCOME STATEMENT', 'Income Statement'));
     }
     if (all || params.reportType === 'balance_sheet') {
-      const ws = buildStatementSheet(data, 'bs', 'CONSOLIDATED BALANCE SHEET');
-      applyFormatting(ws);
-      XLSX.utils.book_append_sheet(wb, ws, 'Balance Sheet');
+      sheets.push(buildStatementSheet(data, 'bs', 'CONSOLIDATED BALANCE SHEET', 'Balance Sheet'));
     }
     if (all || params.reportType === 'cash_flow') {
-      const ws = buildStatementSheet(data, 'cf', 'CONSOLIDATED CASH FLOW STATEMENT');
-      applyFormatting(ws);
-      XLSX.utils.book_append_sheet(wb, ws, 'Cash Flow');
+      sheets.push(buildStatementSheet(data, 'cf', 'CONSOLIDATED CASH FLOW STATEMENT', 'Cash Flow'));
     }
     if (all) {
-      XLSX.utils.book_append_sheet(wb, buildKpiSheet(data), 'KPI Summary');
+      sheets.push(buildKpiSheet(data));
     }
 
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const buffer = await writeExcelFile(sheets).toBuffer();
 
     const periodSafe = params.period.replace('-', '');
     const reportLabel = params.reportType === 'consolidated_all' ? 'All' :
@@ -193,7 +188,7 @@ export async function GET(request: NextRequest) {
       params.reportType === 'balance_sheet' ? 'BS' : 'CF';
     const filename = `ConsolidacaoFX_${reportLabel}_${periodSafe}_${params.scenarioType}.xlsx`;
 
-    return new NextResponse(buffer, {
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

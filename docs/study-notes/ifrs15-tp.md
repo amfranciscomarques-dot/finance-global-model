@@ -37,6 +37,22 @@ The true-up is allocated across obligations in proportion to their allocated
 price. For a rebate, `estimatedAmount` is negative, reducing the recognized
 revenue until the true-up adjusts it to the final amount.
 
+Every allocation preserves the correction to the cent; a rounding residual is
+assigned to the largest allocation (first obligation wins ties). A one-cent
+correction spread across three equal obligations therefore remains one cent.
+
+Supply `trueUpPeriod: 'YYYY-MM'` to `recognizeContractRevenue` when generating a
+full schedule with a nonzero correction. For a period-close request, it defaults
+to `period`; if an explicit correction period differs from the requested period,
+the correction is excluded from that response. Periods must have valid months,
+and over-time end periods cannot precede their start periods.
+
+`rollforwardContractRevenue(contract, billings, { trueUpPeriod: '2024-12' })`
+includes that correction in December's recognized revenue and closing contract
+asset/liability. Invalid billing periods are rejected, and an undated correction
+throws instead of silently disappearing from the roll-forward. The schedule
+includes periods touched by recognition or billing, rather than filling gaps.
+
 ## Transfer-pricing documentation
 
 The group transfer-pricing policy lives in the company pack

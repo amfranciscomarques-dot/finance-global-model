@@ -13,10 +13,14 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 }
 
 # First-run setup: dependencies
+if (-not (Test-Path ".env")) {
+    Copy-Item ".env.example" ".env"
+}
+
 if (-not (Test-Path "node_modules")) {
     Write-Host "Installing dependencies..." -ForegroundColor Cyan
-    npm install
-    if ($LASTEXITCODE -ne 0) { Write-Error "npm install failed." }
+    npm ci
+    if ($LASTEXITCODE -ne 0) { Write-Error "npm ci failed." }
 }
 
 # Prisma client (lives in node_modules, so regenerate if missing)
@@ -26,13 +30,11 @@ if (-not (Test-Path "node_modules\.prisma\client")) {
     if ($LASTEXITCODE -ne 0) { Write-Error "prisma generate failed." }
 }
 
-# SQLite database (path from .env: file:../db/custom.db, relative to prisma/)
-if (-not (Test-Path "db\custom.db")) {
-    Write-Host "Creating database schema..." -ForegroundColor Cyan
-    New-Item -ItemType Directory -Force -Path "db" | Out-Null
-    npm run db:push
-    if ($LASTEXITCODE -ne 0) { Write-Error "prisma db push failed." }
-}
+# Apply pending migrations on every launch, including existing databases.
+Write-Host "Applying database migrations..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path "db" | Out-Null
+npm run db:deploy
+if ($LASTEXITCODE -ne 0) { Write-Error "prisma migrate deploy failed." }
 
 if ($Prod) {
     Write-Host "Building for production..." -ForegroundColor Cyan

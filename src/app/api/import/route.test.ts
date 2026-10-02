@@ -87,4 +87,26 @@ describe('POST /api/import', () => {
     ]);
     expect(res.status).toBe(400);
   });
+
+  it.each(['2024-00', '2024-13'])('rejects an invalid month %s before inserting any rows', async (period) => {
+    const before = await db.trialBalance.count();
+    const res = await call([
+      { entityCode: 'MERID', period: '2024-12', groupCOACode: 'REV-001', amountLocal: 1, currency: 'EUR' },
+      { entityCode: 'MERID', period, groupCOACode: 'REV-001', amountLocal: 1, currency: 'EUR' },
+    ]);
+    expect(res.status).toBe(400);
+    expect(await db.trialBalance.count()).toBe(before);
+  });
+
+  it.each([0, -1])('rejects an invalid explicit FX rate %s even with an EUR override', async (exchangeRateUsed) => {
+    const res = await call([
+      { entityCode: 'MUSA', period: '2024-12', groupCOACode: 'REV-001', amountLocal: 1, amountEUR: 1, currency: 'USD', exchangeRateUsed },
+    ]);
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 for malformed JSON', async () => {
+    const res = await POST(new Request('http://localhost/api/import', { method: 'POST', body: '{' }) as never);
+    expect(res.status).toBe(400);
+  });
 });

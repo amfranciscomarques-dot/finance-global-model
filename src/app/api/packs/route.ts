@@ -5,6 +5,7 @@ import { getCompanyPack, listCompanyPacks, seedCompanyPack } from '@/lib/company
 import type { CompanyPack } from '@/lib/company-packs';
 import { EXCHANGE_RATES, SCENARIOS } from '@/lib/coa-data';
 import { auditFromRequest } from '@/lib/audit/log';
+import { PERIOD_REGEX } from '@/lib/period';
 
 // An empty group: reference data (group COA, FX, scenarios) but no companies.
 // Companies are then added via POST /api/entities → POST /api/import.
@@ -54,7 +55,7 @@ const seedRequestSchema = z
     newGroup: z
       .object({
         name: z.string().min(1),
-        period: z.string().regex(/^\d{4}-\d{2}$/).default('2024-12'),
+        period: z.string().regex(PERIOD_REGEX, 'period must be YYYY-MM with a valid month').default('2024-12'),
       })
       .optional(),
     reset: z.boolean().default(false),
@@ -108,6 +109,9 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation failed', details: error.issues }, { status: 400 });
     }
